@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
 from pathlib import Path
-import os,json,time,base64
+import os,json,time,base64,tempfile,shutil
 from urllib.parse import urlparse,parse_qs
 from datetime import datetime,timezone,timedelta
 os.chdir(Path(__file__).resolve().parents[1]);server=ThreadingHTTPServer(('127.0.0.1',0),SimpleHTTPRequestHandler);Thread(target=server.serve_forever,daemon=True).start()
@@ -24,7 +24,8 @@ def fake(route):
  elif path=='/auth/v1/user':result=user
  elif path=='/auth/v1/token':result=session
  elif path=='/rest/v1/rpc/memori_lookup_event':result=event
- elif path=='/rest/v1/guests':result=[guest] if guest else []
+ elif path=='/rest/v1/guests':
+  assert parse_qs(urlparse(req.url).query)['user_id']==['eq.'+uid];result=[guest] if guest else []
  elif path=='/rest/v1/rpc/memori_join_event':
   if guest is None:guest={'id':gid,'display_name':req.post_data_json['p_display_name'],'photo_count':0,'note_count':0,'tape_count':0}
   result=gid
@@ -51,16 +52,19 @@ def fake(route):
  else:raise RuntimeError('Unexpected '+path)
  route.fulfill(status=status,content_type='application/json',headers=cors,body=json.dumps(result))
 with sync_playwright() as p:
- browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
- context=browser.new_context(viewport={'width':390,'height':844},permissions=['camera','microphone'])
- page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.route('https://vyihjpcorwmglqxrevec.supabase.co/**',fake);page.route('https://fonts.googleapis.com/**',lambda route:route.abort())
- # Simulate Safari-like denied outbox writes and browsers lacking randomUUID.
+ profile=tempfile.mkdtemp(prefix='memori-restart-');errors=[]
  broken_storage=os.environ.get('MEMORI_TEST_STORAGE_ERROR')=='1'
- if broken_storage:
-  page.add_init_script("Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true});const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(row){if(this.name==='memories')throw new DOMException('Storage denied','DataCloneError');return put.apply(this,arguments);};")
  zoom=os.environ.get('MEMORI_TEST_ZOOM')=='1'
- if zoom:
-  page.add_init_script("const cap=MediaStreamTrack.prototype.getCapabilities, settings=MediaStreamTrack.prototype.getSettings, apply=MediaStreamTrack.prototype.applyConstraints;MediaStreamTrack.prototype.getCapabilities=function(){return {...cap.call(this),zoom:{min:1,max:3,step:0.2}}};MediaStreamTrack.prototype.getSettings=function(){return {...settings.call(this),zoom:this.mockZoom||1}};MediaStreamTrack.prototype.applyConstraints=async function(c){if(c.advanced?.[0]?.zoom){this.mockZoom=c.advanced[0].zoom;return;}return apply.call(this,c);};")
+ def launch():
+  context=p.chromium.launch_persistent_context(profile,executable_path=os.environ.get('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],viewport={'width':390,'height':844},permissions=['camera','microphone'])
+  context.route('https://vyihjpcorwmglqxrevec.supabase.co/**',fake);context.route('https://fonts.googleapis.com/**',lambda route:route.abort())
+  # Simulate Safari-like denied outbox writes and browsers lacking randomUUID.
+  if broken_storage:
+   context.add_init_script("Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true});const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(row){if(this.name==='memories')throw new DOMException('Storage denied','DataCloneError');return put.apply(this,arguments);};")
+  if zoom:
+   context.add_init_script("const cap=MediaStreamTrack.prototype.getCapabilities, settings=MediaStreamTrack.prototype.getSettings, apply=MediaStreamTrack.prototype.applyConstraints;MediaStreamTrack.prototype.getCapabilities=function(){return {...cap.call(this),zoom:{min:1,max:3,step:0.2}}};MediaStreamTrack.prototype.getSettings=function(){return {...settings.call(this),zoom:this.mockZoom||1}};MediaStreamTrack.prototype.applyConstraints=async function(c){if(c.advanced?.[0]?.zoom){this.mockZoom=c.advanced[0].zoom;return;}return apply.call(this,c);};")
+  page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)));return context,page
+ context,page=launch()
  page.goto(base+'/invite/?event='+code);page.locator('#eventTitle').wait_for();page.wait_for_function("document.querySelector('#eventTitle').textContent==='Test wedding'");page.locator('#name').fill('Guest Test')
  assert page.locator('#feature0').inner_text().startswith('6')
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible',timeout=15000);assert page.locator('#closingNotice').is_visible();page.locator('#bn').click();page.locator('#note').fill('A beautiful wedding');page.locator('#noteDone').click();page.locator('#sealNote').click();page.locator('#letterDone').wait_for(state='visible',timeout=15000);assert guest['note_count']==1
@@ -96,7 +100,15 @@ with sync_playwright() as p:
  fail_next=True;page.locator('#shutter').click();page.locator('#liveCapture').get_by_text('Memory is waiting in this tab only' if broken_storage else 'One memory is waiting',exact=False).wait_for(timeout=15000)
  if broken_storage:
   page.evaluate("window.dispatchEvent(new Event('online'))");page.wait_for_function("document.querySelector('#counter').textContent.startsWith('4/6')",timeout=15000)
- page.reload();page.wait_for_function("document.querySelector('#name').value==='Guest Test'");page.wait_for_function("document.querySelector('#feature0').textContent.startsWith('6')");page.wait_for_timeout(1500);assert signup_count==1;assert guest['photo_count']==2
+ # Deliberately remove only local/session storage, retaining the IndexedDB backup.
+ # Full Chromium process shutdown and new process with same on-disk browser profile.
+ page.evaluate("localStorage.removeItem('memori-guest-v1');localStorage.removeItem('memori-last-event');sessionStorage.clear()")
+ context.close();context,page=launch();page.goto(base+'/')
+ page.wait_for_function("document.querySelector('#name').value==='Guest Test'");page.wait_for_function("document.querySelector('#name').readOnly")
+ assert page.locator('#returnGreeting').is_visible();assert 'event='+code in page.url
+ page.wait_for_function("!liveBusy&&!livePending&&liveState.guest.photo_count===2");assert signup_count==1;assert guest['photo_count']==2
+ assert guest['note_count']==1
+
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible');page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').nth(1).wait_for(state='visible');page.locator('#galleryGrid .galleryTile').first.evaluate("el=>el._testMarker=true");page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("!viewerBusy&&document.querySelector('#galleryFullImage').naturalWidth>0")
  first_src=page.locator('#galleryFullImage').get_attribute('src')
  page.locator('#galleryNext').click();assert page.locator('#galleryTitle').inner_text()=='Photo 2 / 2';page.wait_for_function("!viewerBusy");assert page.locator('#galleryFullImage').get_attribute('src')!=first_src
@@ -107,8 +119,14 @@ with sync_playwright() as p:
  page.locator('.exit').click()
  for language,title in [('sq','Fotot e mia'),('mk','Мои фотографии'),('tr','Fotoğraflarım'),('en','My Photos')]:
   page.locator('#lang').select_option(language);assert page.locator('#galleryTitle').text_content()==title
+ # If credentials are gone but a registration marker remains, fail closed
+ # instead of creating a duplicate anonymous identity.
+ page.evaluate("""()=>new Promise((resolve,reject)=>{localStorage.removeItem('memori-guest-v1');sessionStorage.clear();const r=indexedDB.open('memori-guest-state-v1',1);r.onsuccess=()=>{const db=r.result,tx=db.transaction('state','readwrite');tx.objectStore('state').delete('memori-guest-v1');tx.oncomplete=()=>{db.close();resolve()};tx.onerror=reject;};r.onerror=reject;})""")
+ context.close();context,page=launch();page.goto(base+'/?event='+code)
+ page.wait_for_function("liveProblem==='guest_session_lost'");assert page.locator('#start').is_disabled();assert signup_count==1
+ assert 'Your saved memories are safe' in page.locator('#liveWelcome').inner_text()
  assert not errors,errors
- print('Guest browser smoke tests passed: gallery, private assets, delete/refund, gallery import, zoom gating,', 'storage denied + UUID fallback + in-tab retry' if broken_storage else 'durable outbox + reload retry', 'camera/mic, note, JPEG/WAV, returning guest, quotas.')
+ print('Guest browser smoke tests passed: gallery, private assets, delete/refund, gallery import, zoom gating,', 'storage denied + UUID fallback + in-tab retry' if broken_storage else 'durable outbox + reload retry', 'camera/mic, note, JPEG/WAV, full browser restart + IndexedDB session/event restoration, quotas.')
  page.screenshot(path='/tmp/memori-live-guest.png',full_page=True)
- browser.close()
+ context.close();shutil.rmtree(profile,ignore_errors=True)
 server.shutdown()
