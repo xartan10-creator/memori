@@ -58,6 +58,8 @@ with sync_playwright() as p:
  def launch():
   context=p.chromium.launch_persistent_context(profile,executable_path=os.environ.get('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'],viewport={'width':390,'height':844},permissions=['camera','microphone'])
   context.route('https://vyihjpcorwmglqxrevec.supabase.co/**',fake);context.route('https://fonts.googleapis.com/**',lambda route:route.abort())
+  # Exercise front/back cameras with different native sensor proportions.
+  context.add_init_script("""const getCamera=MediaDevices.prototype.getUserMedia;MediaDevices.prototype.getUserMedia=function(c){if(c?.video&&typeof c.video==='object'){const front=c.video.facingMode?.ideal==='user';return getCamera.call(this,{...c,video:{...c.video,width:{exact:front?1280:960},height:{exact:front?720:1280}}})}return getCamera.call(this,c)};""")
   # Simulate Safari-like denied outbox writes and browsers lacking randomUUID.
   if broken_storage:
    context.add_init_script("Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true});const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(row){if(this.name==='memories')throw new DOMException('Storage denied','DataCloneError');return put.apply(this,arguments);};")
@@ -68,25 +70,41 @@ with sync_playwright() as p:
  page.goto(base+'/invite/?event='+code);page.locator('#eventTitle').wait_for();page.wait_for_function("document.querySelector('#eventTitle').textContent==='Test wedding'");page.locator('#name').fill('Guest Test')
  assert page.locator('#feature0').inner_text().startswith('6')
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible',timeout=15000);assert page.locator('#closingNotice').is_visible();page.locator('#bn').click();page.locator('#note').fill('A beautiful wedding');page.locator('#noteDone').click();page.locator('#sealNote').click();page.locator('#letterDone').wait_for(state='visible',timeout=15000);assert guest['note_count']==1
- page.locator('#bc').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=8000);assert page.locator('#video').evaluate("el=>getComputedStyle(el).objectFit")=='contain'
+ page.locator('#bc').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=8000);assert page.locator('#video').evaluate("el=>getComputedStyle(el).objectFit")=='cover'
  page.wait_for_function("document.querySelector('#viewfinder').classList.contains('framed')")
- assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-document.querySelector('#video').videoWidth/document.querySelector('#video').videoHeight)<.02")
+ assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-3/4)<.02")
  assert page.evaluate("document.fonts.ready.then(()=>document.fonts.check('600 14px Manrope'))")
  assert 'Manrope' in page.locator('#bc').evaluate("el=>getComputedStyle(el).fontFamily")
  assert page.locator('#bc').evaluate("el=>getComputedStyle(el).borderTopWidth")=='0px'
  assert page.evaluate('''()=>{const el=document.querySelector('#counter'),t=new Touch({identifier:1,target:el,clientX:70,clientY:100});const tap=()=>{el.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true,cancelable:true}));return el.dispatchEvent(new TouchEvent('touchend',{changedTouches:[t],bubbles:true,cancelable:true}));};return tap()&&!tap();}''')
  page.set_viewport_size({'width':320,'height':568});page.wait_for_timeout(300)
  assert page.evaluate("document.querySelector('#guestNav').getBoundingClientRect().bottom<=innerHeight+2")
- assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-document.querySelector('#video').videoWidth/document.querySelector('#video').videoHeight)<.02")
+ assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-3/4)<.02")
  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);page.screenshot(path='/tmp/memori-v111-camera.png')
  if zoom:
   page.locator('#zoomPlus').click();page.wait_for_function("document.querySelector('#zoomReadout').textContent==='1.2×'");page.locator('#zoomMinus').click();page.wait_for_function("document.querySelector('#zoomReadout').textContent==='1×'")
  else:assert not page.locator('#zoomControls').is_visible()
+ from PIL import Image
+ import io
+ frame_before=page.locator('#viewfinder').bounding_box()
+ native_back=page.evaluate("[document.querySelector('#video').videoWidth,document.querySelector('#video').videoHeight]")
+ assert native_back==[960,1280],native_back
  page.locator('#shutter').click();page.wait_for_function("document.querySelector('#counter').textContent.startsWith('5/6')",timeout=15000);assert guest['photo_count']==1
+ back_photo=Image.open(io.BytesIO(next(payloads[i] for i,k in ingested.items() if k=='photo')));assert back_photo.width*4==back_photo.height*3
+ page.get_by_role('button',name='Flip camera').click()
+ page.wait_for_function("document.querySelector('#video').videoWidth===1280&&document.querySelector('#video').videoHeight===720&&document.querySelector('#video').readyState>=2")
+ page.wait_for_timeout(250)
+ frame_front=page.locator('#viewfinder').bounding_box()
+ assert abs(frame_before['width']-frame_front['width'])<1 and abs(frame_before['height']-frame_front['height'])<1,(frame_before,frame_front)
+ assert page.locator('#video').evaluate("el=>el.classList.contains('selfie')")
+ assert page.evaluate("(()=>{const c=cameraCrop(1280,720);return c.width===540&&c.height===720&&c.x===370&&c.y===0})()")
+ page.locator('#shutter').click();page.wait_for_function("document.querySelector('#counter').textContent.startsWith('4/6')",timeout=15000);assert guest['photo_count']==2
+ front_photo=Image.open(io.BytesIO(list(payloads.values())[-1]));assert front_photo.width*4==front_photo.height*3
  page.locator('#lastPhoto').wait_for(state='visible',timeout=15000)
  page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').first.wait_for(state='visible',timeout=15000);page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("document.querySelector('#galleryFullImage').naturalWidth>0");assert 'contrast(1.17)' in page.locator('#galleryFullImage').evaluate("el=>getComputedStyle(el).filter")
  page.screenshot(path='/tmp/memori-v11-gallery-viewer.png',full_page=True)
- page.once('dialog',lambda d:d.accept());page.locator('#galleryDelete').click();page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('6/6')");assert guest['photo_count']==0
+ page.once('dialog',lambda d:d.accept());page.locator('#galleryDelete').click();page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('5/6')");assert guest['photo_count']==1
+ page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("!viewerBusy&&document.querySelector('#galleryFullImage').naturalWidth>0");page.once('dialog',lambda d:d.accept());page.locator('#galleryDelete').click();page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('6/6')");assert guest['photo_count']==0
  # Import from the gallery (simulated camera JPEG generated with a real canvas).
  import tempfile
  from PIL import Image
@@ -95,6 +113,7 @@ with sync_playwright() as p:
   page.locator('#upload').set_input_files(f.name)
   page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('5/6')",timeout=15000)
  assert guest['photo_count']==1
+ imported=Image.open(io.BytesIO(next(payloads[i] for i,k in ingested.items() if k=='photo')));assert imported.size==(160,100)
  page.wait_for_function("document.querySelector('#galleryGrid .galleryTile img')?.classList.contains('photoReady')&&Number(getComputedStyle(document.querySelector('#galleryGrid .galleryTile img')).opacity)>.95");page.screenshot(path='/tmp/memori-v11-gallery.png',full_page=True)
  page.locator('#galleryClose').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=10000)
  fail_next=True;page.locator('#shutter').click();page.locator('#liveCapture').get_by_text('Memory is waiting in this tab only' if broken_storage else 'One memory is waiting',exact=False).wait_for(timeout=15000)
@@ -126,7 +145,7 @@ with sync_playwright() as p:
  page.wait_for_function("liveProblem==='guest_session_lost'");assert page.locator('#start').is_disabled();assert signup_count==1
  assert 'Your saved memories are safe' in page.locator('#liveWelcome').inner_text()
  assert not errors,errors
- print('Guest browser smoke tests passed: gallery, private assets, delete/refund, gallery import, zoom gating,', 'storage denied + UUID fallback + in-tab retry' if broken_storage else 'durable outbox + reload retry', 'camera/mic, note, JPEG/WAV, full browser restart + IndexedDB session/event restoration, quotas.')
+ print('Guest browser smoke tests passed: gallery, private assets, delete/refund, gallery import, zoom gating,', 'storage denied + UUID fallback + in-tab retry' if broken_storage else 'durable outbox + reload retry', 'fixed 3:4 front/back camera and original import proportions, mic, note, JPEG/WAV, full browser restart + IndexedDB session/event restoration, quotas.')
  page.screenshot(path='/tmp/memori-live-guest.png',full_page=True)
  context.close();shutil.rmtree(profile,ignore_errors=True)
 server.shutdown()
