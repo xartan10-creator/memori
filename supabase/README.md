@@ -45,3 +45,21 @@ This is foundation verification, not an independent security audit or an end-to-
 ## Applying migrations
 
 The three timestamped migrations match the applied remote history. The second assumes the Supabase auto-RLS event trigger created during initial project setup exists (as it did in Memori). Keep the trigger enabled; only its direct browser execution privilege is removed. Do not apply these again on the already migrated project. Use the free plan and do not enable paid services without approval.
+
+## V1.0 Phase 2 — management dashboards
+
+Development URLs:
+- Administrator: https://xartan10-creator.github.io/memori/admin/
+- Organizer: https://xartan10-creator.github.io/memori/organizer/
+- Guest invitation placeholder: https://xartan10-creator.github.io/memori/invite/?event=<join_code>
+
+The original V0.9 root index.html is intentionally unchanged. Its organizer/admin menus remain local demos, not authenticated management routes. No production guest collection is enabled. Do not distribute QR codes until Phase 3 connects the guest experience.
+
+The management UI bundles the pinned Supabase JS SDK and QR generator locally. Rebuild: `cd manage && npm ci && npm run build`. The bundle only contains the publishable API key; all DB authorization is server enforced. Auth sessions are tab-scoped; organizer PKCE verifier slots use localStorage to permit the email callback in a different tab of the same browser. Administrator role is provisioned separately on the verified auth user by a trusted operator, not via front-end claims. No administrator email or password is committed.
+
+Configure the exact organizer redirect URL in Supabase Auth URL Configuration. Organizer assignment enables an email-address grant but does not email the organizer automatically; organizers request magic links using the organizer sign-in page. The Auth signup flow can create a verified account, but no event access is granted until an admin assigns its email. Default SMTP is restricted to project-team addresses and rate-limited; configure a suitable production SMTP provider and test delivery before launching. Enforce strong, unique admin passwords and review rate limits/account-creation controls before production. Supabase's leaked-password screening is a paid-plan capability and remains disabled under the zero-cost constraint. No paid services were enabled.
+
+The administrator creates and manages multiple events, sets names/dates/type, guest language (en/sq/mk/tr), charcoal/burgundy/ivory theme and accent, limits (6/2/1 and 60 seconds by default), assigns or revokes organizers, views counts and recorded bytes, and schedules or manually controls lifecycle. Organizers can manage their assigned event(s), including the reveal schedule. Overview statistics use the manager-only RLS-respecting RPC and poll every 15 seconds while the tab is visible; actual recorded sizes are not metered provider usage. Settings save atomically via the new admin-only RPC. Scheduled and manual reveal remain gated by verified videos and ready memories. Invitation links point to a real development placeholder, not the local prototype. QR generation happens on device without a third-party QR service. Real guest collection, object storage, media moderation/viewing, cinematic rendering, video delivery, live SMTP and end-to-end login still need integration/verification.
+
+The applied migration is `20261219121101_memori_phase2_manager_stats_and_settings.sql`. The rollback-only SQL test `tests/phase2_management.sql` passed on the dedicated development database. The browser smoke test `../tests/management_browser.py` uses mocked Auth/Data API requests to verify desktop/mobile layout, unauthorized login denial, default limits, on-device QR, manual reveal gating, and the magic-link request. Run it with Playwright and a Chromium executable (`CHROMIUM_PATH` environment variable). Real administrator sign-in is tested privately by the administrator. npm audit reported no known production-package findings at build time. The security advisor flagged leaked-password screening (paid plan); no new database findings were reported. These checks are not an independent security audit or load test.
+

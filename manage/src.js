@@ -1,0 +1,166 @@
+import { createClient } from '@supabase/supabase-js';
+import QRCode from 'qrcode';
+import { PROJECT_URL, PUBLIC_KEY } from './config.js';
+
+const mode=document.body.dataset.mode, admin=mode==='admin';
+const app=document.querySelector('#app'), logout=document.querySelector('#logout'), account=document.querySelector('#account');
+// Keep management sessions in their tab; only short-lived PKCE verifier slots
+// need cross-tab storage so a mail app can open the callback in the same browser.
+const vault=key=>!admin&&key.endsWith('-code-verifier')?localStorage:sessionStorage;
+const authStorage={getItem:key=>vault(key).getItem(key),setItem:(key,value)=>vault(key).setItem(key,value),removeItem:key=>vault(key).removeItem(key)};
+const client=createClient(PROJECT_URL,PUBLIC_KEY,{auth:{storage:authStorage,storageKey:'memori-management-'+mode,flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},db:{retry:false}});
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDate=v=>v?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(v)):'Not scheduled';
+const dateOnly=v=>v?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(v+'T00:00:00Z')):'';
+const statusLabel=v=>({upcoming:'Upcoming',collecting:'Collecting',preparing:'Preparing',revealed:'Revealed',archived:'Archived'}[v]||v);
+const bytes=v=>{let n=Number(v||0),i=0;while(n>=1024&&i<3){n/=1024;i++}return n.toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+['B','KB','MB','GB'][i]};
+const localTime=v=>{if(!v)return '';const d=new Date(v);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
+const humanError=e=>e?.message||'The request could not be completed. Please try again.';
+const unwrap=({data,error})=>{if(error)throw error;return data;};
+const rpc=async(name,args)=>unwrap(await client.rpc(name,args));
+const PAGE=100;
+async function all(make){const rows=[];for(let off=0;;off+=PAGE){const part=unwrap(await make().range(off,off+PAGE-1));rows.push(...part);if(part.length<PAGE)return rows;}}
+let user=null,events=[],selected=null,tab='overview',refreshTimer=null,generation=0,busy=false,refreshBusy=false,detailData=null;
+function stop(){clearInterval(refreshTimer);refreshTimer=null;generation++;user=null;events=[];selected=null;detailData=null;account.textContent='';logout.hidden=true;}
+function login(message=''){
+ stop();app.innerHTML='<section class="login"><div class="stack"><span class="role">'+(admin?'Private administrator':'Event organizer')+'</span><h1>'+ (admin?'Welcome back.':'Your event, beautifully managed.') +'</h1><p class="muted">'+(admin?'Sign in to manage Memori events.':'Enter your assigned email to receive a secure sign-in link.')+'</p></div><form id="login-form" class="stack"><label>Email address<input type="email" id="login-email" autocomplete="email" required></label>'+(admin?'<label>Password<input type="password" id="login-password" autocomplete="current-password" required></label>':'')+'<button class="primary" type="submit">'+(admin?'Sign in':'Send sign-in link')+'</button></form><p id="login-message" class="notice" role="status" hidden></p>'+(!admin?'<small>Open the link in the same browser you use to request it. Only assigned, verified accounts can manage an event.</small>':'<small>Access is restricted to authorized Memori administrators.</small>')+'</section>';
+ if(message)loginMsg(message,true);
+ $('login-form').onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget,btn=form.querySelector('button'),email=$('login-email').value.trim().toLowerCase();btn.disabled=true;try{
+ if(admin){const password=$('login-password').value;const {error}=await client.auth.signInWithPassword({email,password});$('login-password').value='';if(error)throw error;await authenticate();}
+ else{const {error}=await client.auth.signInWithOtp({email,options:{emailRedirectTo:new URL('./',location.href).href,shouldCreateUser:true}});if(error)throw error;loginMsg('If your address is eligible, check your email for a sign-in link. Open it in this browser.');}
+ }catch(e){loginMsg(humanError(e),true)}finally{btn.disabled=false;}};
+}
+function loginMsg(message,error=false){const el=$('login-message');if(!el)return;el.hidden=false;el.textContent=message;el.classList.toggle('error',error);}
+async function authenticate(){
+ try{
+  const {data:{session},error}=await client.auth.getSession();if(error)throw error;
+  if(!session){login();return;}
+  const authenticated=unwrap(await client.auth.getUser()).user;
+  if(!authenticated||authenticated.is_anonymous||!authenticated.email_confirmed_at)throw Error('A verified email account is required.');
+  if(admin){const row=unwrap(await client.from('admins').select('user_id').eq('user_id',authenticated.id).maybeSingle());if(!row)throw Error('This account is not a Memori administrator.');}
+  user=authenticated;account.textContent=user.email;logout.hidden=false;
+  app.innerHTML='<div class="wrap stack"><div class="row between"><div><span class="role">'+(admin?'Memori administration':'Organizer dashboard')+'</span><h1>'+(admin?'Events':'Your events')+'</h1><p class="muted" id="event-summary">Loading events…</p></div>'+(admin?'<button id="create" class="primary">+ New event</button>':'')+'</div><p class="notice" id="message" role="status" hidden></p><div class="layout"><aside class="stack"><div class="row between"><h3>'+(admin?'All events':'Assigned events')+'</h3><button id="reload">Refresh</button></div><div id="events" class="events"></div></aside><section id="detail" class="detail"></section></div><p class="foot">Memori V1.0 · Development preview</p></div>';
+  if(admin)$('create').onclick=createEvent;
+  $('reload').onclick=()=>refresh(true);
+  await refresh(true);
+  refreshTimer=setInterval(()=>{if(!document.hidden&&!busy)refresh(false)},15000);
+ }catch(e){await client.auth.signOut({scope:'local'}).catch(()=>{});login(humanError(e));}
+}
+logout.onclick=async()=>{stop();await client.auth.signOut({scope:'local'});login();};
+client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'&&user)setTimeout(()=>login('Your session has ended. Please sign in again.'),0);});
+function msg(text,error=false){const el=$('message');if(el){el.hidden=!text;el.textContent=text;el.classList.toggle('error',error);}}
+function notice(text,error=false){return '<p class="notice'+(error?' error':'')+'">'+esc(text)+'</p>';}
+async function getEvents(){
+ if(admin)return all(()=>client.from('events').select('*').order('event_date',{ascending:false}).order('id'));
+ const assignments=await all(()=>client.from('organizers').select('event_id').eq('email',user.email.toLowerCase()).order('event_id'));
+ if(!assignments.length)return [];
+ const result=[];
+ for(let i=0;i<assignments.length;i+=50){const ids=assignments.slice(i,i+50).map(a=>a.event_id);result.push(...unwrap(await client.from('events').select('*').in('id',ids)));}
+ return result.sort((a,b)=>b.event_date.localeCompare(a.event_date)||a.id.localeCompare(b.id));
+}
+async function refresh(full=false){
+ if(!user||busy)return;if(refreshBusy){if(full)setTimeout(()=>refresh(true),500);return;}const token=generation;refreshBusy=true;
+ try{
+  if(admin){const role=unwrap(await client.from('admins').select('user_id').eq('user_id',user.id).maybeSingle());if(!role){stop();await client.auth.signOut({scope:'local'});login('Your administrator access was removed.');return;}}
+  const next=await getEvents();if(token!==generation||!user)return;const old=selected;
+  events=next;if(!events.some(e=>e.id===selected))selected=events[0]?.id||null;
+  $('event-summary').textContent=events.length+' '+(events.length===1?'event':'events')+' · '+events.filter(e=>e.status==='collecting').length+' collecting';
+  drawList();
+  if(!selected){$('detail').innerHTML='<div class="panel empty stack"><h2>'+ (admin?'Create your first event':'No assigned events')+'</h2><p class="muted">'+(admin?'Create an event to configure its invitation, guest limits and reveal schedule.':'Ask the Memori administrator to assign your verified email to an event. Your event will appear here automatically.')+'</p></div>';detailData=null;}
+  else await fetchDetail(full||old!==selected||!detailData,token);
+ }catch(e){if(token===generation)msg('Unable to refresh: '+humanError(e),true);}
+ finally{refreshBusy=false;}
+}
+function drawList(){
+ $('events').innerHTML=events.map(e=>'<button class="event '+(selected===e.id?'selected':'')+'" data-event="'+esc(e.id)+'"><strong>'+esc(e.title)+'</strong><small>'+esc(dateOnly(e.event_date))+'</small><span class="badge">'+esc(statusLabel(e.status))+'</span></button>').join('');
+ $('events').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(busy)return;selected=b.dataset.event;tab='overview';detailData=null;generation++;drawList();$('detail').innerHTML=notice('Loading event…');try{await fetchDetail(true,generation)}catch(e){msg(humanError(e),true);}});
+}
+async function fetchDetail(full,token=generation){
+ const e=events.find(x=>x.id===selected);if(!e)return;const id=e.id;
+ const stats=await rpc('memori_manage_stats',{p_event:id});
+ if(token!==generation||selected!==id||!user)return;
+ if(!full&&detailData?.event.id===id){detailData.event=e;detailData.stats=stats;updateLive();return;}
+ const [settings,organizers,albums]=await Promise.all([
+  client.from('event_settings').select('*').eq('event_id',id).single().then(unwrap),
+  admin?all(()=>client.from('organizers').select('id,email,created_at').eq('event_id',id).order('email')):Promise.resolve([]),
+  client.from('albums').select('id,kind,aspect,status,media_bytes').eq('event_id',id).order('kind').then(unwrap)
+ ]);
+ if(token!==generation||selected!==id||!user)return;
+ detailData={event:e,stats,settings,organizers,albums};drawDetail();
+}
+function statHTML(s){return [['Guests',s.guests],['Contributors',s.contributors],['Photos',s.photos],['Notes',s.notes],['Tapes',s.tapes]].map(([k,v])=>'<div class="stat"><strong>'+esc(Number(v||0).toLocaleString())+'</strong><span>'+k+'</span></div>').join('');}
+function updateLive(){
+ const {event:e,stats:s}=detailData;
+ if($('detail-title'))$('detail-title').textContent=e.title;
+ if($('detail-status'))$('detail-status').textContent=statusLabel(e.status);
+ if($('stats'))$('stats').innerHTML=statHTML(s);
+ if($('stored'))$('stored').textContent=bytes(Number(s.contribution_bytes)+Number(s.album_bytes));
+ if($('pending'))$('pending').textContent=s.pending+' pending · '+s.failed+' failed · '+s.removed+' removed';
+ if($('last-sync'))$('last-sync').textContent='Updated '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+ if($('reveal-state'))$('reveal-state').textContent=s.reveal_ready?'Both cinematic videos are verified and ready.':'Waiting for verified memories and both cinematic videos.';
+ if($('reveal-now'))$('reveal-now').disabled=e.status!=='preparing'||!s.reveal_ready;
+ if($('start-now'))$('start-now').disabled=e.status!=='upcoming';
+ if($('prepare-now'))$('prepare-now').disabled=e.status!=='collecting';
+}
+function drawDetail(){
+ if(!detailData)return;const {event:e,stats:s}=detailData;
+ const tabs=[['overview','Overview'],['invite','Invitation'],['reveal','Reveal'],...(admin?[['settings','Settings'],['organizers','Organizers']]:[])];
+ $('detail').innerHTML='<div class="stack"><div class="row between"><div><h2 id="detail-title">'+esc(e.title)+'</h2><p class="muted">'+esc(dateOnly(e.event_date))+' · '+esc(e.event_type)+'</p></div><span class="badge" id="detail-status">'+esc(statusLabel(e.status))+'</span></div><div id="stats" class="stats">'+statHTML(s)+'</div><div class="row between"><small id="last-sync" aria-live="polite"></small><small>Ready contributions only</small></div><nav class="tabs" aria-label="Event management">'+tabs.map(([k,label])=>'<button data-tab="'+k+'" class="'+(tab===k?'active':'')+'" aria-pressed="'+(tab===k)+'">'+label+'</button>').join('')+'</nav><div id="pane" class="stack"></div></div>';
+ $('detail').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(busy)return;tab=b.dataset.tab;drawDetail()});
+ if(tab==='overview')overview();
+ if(tab==='invite')invitation();
+ if(tab==='reveal')reveal();
+ if(tab==='settings')settings();
+ if(tab==='organizers')organizers();
+ updateLive();
+}
+function overview(){
+ const {event:e,settings:s}=detailData;
+ $('pane').innerHTML='<div class="panel stack"><h2>Collection</h2><p class="muted">The guest count includes registered attendees. Contributors have at least one verified memory.</p><div class="grid3"><div><small>Photos per guest</small><h2>'+esc(s.photo_limit??'Unlimited')+'</h2></div><div><small>Notes per guest</small><h2>'+esc(s.note_limit??'Unlimited')+'</h2></div><div><small>Tapes per guest</small><h2>'+esc(s.tape_limit??'Unlimited')+'</h2></div></div><div class="divider"><strong id="pending"></strong></div><div class="row"><button id="start-now" class="primary">Start collection</button><button id="prepare-now">Close collection</button></div></div><div class="panel stack"><h2>Recorded media</h2><div class="row between"><h1 id="stored">—</h1><small>Contribution and album bytes</small></div><p class="muted">Database-recorded sizes, including retained removed media. Object storage is not connected yet; this is not a provider billing meter.</p></div><div class="panel stack"><h2>Reveal schedule</h2><p>Collection closes: '+esc(fmtDate(e.collection_closes_at))+'</p><p>Album reveal: '+esc(fmtDate(e.scheduled_reveal_at))+'</p>'+(e.guest_access_until?'<p>Guest access ends: '+esc(fmtDate(e.guest_access_until))+'</p>':'')+'</div>';
+ $('start-now').onclick=()=>transition('start','Start accepting memories for this event?');
+ $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation? This cannot be undone from the dashboard.');
+}
+function invitation(){
+ const url=new URL('../invite/',location.href);url.searchParams.set('event',detailData.event.join_code);const target=url.href;
+ $('pane').innerHTML='<div class="panel stack"><h2>Guest invitation</h2><p class="muted">Share this unique link only with intended guests.</p><img class="qr" id="qr" alt="Event invitation QR code"><label>Event link<input id="invite-url" readonly value="'+esc(target)+'"></label><div class="row"><button id="copy" class="primary">Copy link</button><a id="download-qr" class="button" download="memori-invitation.png" hidden>Download QR</a></div><p class="notice">Development link: guest collection will be connected in the next phase. Do not distribute this QR to real guests yet.</p></div>';
+ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(target);msg('Invitation link copied.')}catch{$('invite-url').select();msg('Select and copy the invitation link.');}};
+ const im=$('qr'),download=$('download-qr');
+ QRCode.toDataURL(target,{width:720,margin:4,errorCorrectionLevel:'M'}).then(data=>{im.src=data;download.href=data;download.hidden=false}).catch(()=>msg('Could not generate QR. Copy the event link instead.',true));
+}
+function reveal(){
+ const {event:e,stats:s,albums}=detailData;const locked=['revealed','archived'].includes(e.status);
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Video rendering and private delivery are not connected in Phase 2.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
+ $('schedule').onsubmit=ev=>{ev.preventDefault();const c=$('close').value,r=$('when').value;if(c&&r&&new Date(c)>new Date(r)){msg('Collection must close before or at reveal.',true);return;}mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:c?new Date(c).toISOString():null,p_reveal:r?new Date(r).toISOString():null}),'Schedule saved.');};
+ $('clear-schedule').onclick=()=>{if(confirm('Clear both scheduled times?'))mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:null,p_reveal:null}),'Schedule cleared.')};
+ $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation?');
+ $('reveal-now').onclick=()=>transition('reveal','Reveal the verified album for all guests now? Guest access lasts seven days.');
+}
+function quota(name,label,val){return '<label>'+label+'<input id="'+name+'" type="number" min="0" max="10000" step="1" value="'+esc(val??'')+'" placeholder="Unlimited"></label>';}
+function options(values,current){return values.map(([v,l])=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(l)+'</option>').join('');}
+function settings(){
+ const {event:e,settings:s}=detailData,a=s.appearance||{},locked=!['upcoming','collecting'].includes(e.status);
+ $('pane').innerHTML='<div class="panel stack"><h2>Event details</h2>'+(locked?notice('Event settings are locked once album preparation begins.'):'')+'<form id="settings-form" class="stack"><fieldset '+(locked?'disabled':'')+' class="stack settings-fields"><label>Event name<input id="title" maxlength="160" required value="'+esc(e.title)+'"></label><div class="grid"><label>Event date<input id="date" type="date" required value="'+esc(e.event_date)+'"></label><label>Event type<select id="type">'+options([['wedding','Wedding'],['birthday','Birthday'],['engagement','Engagement'],['other','Other event']],e.event_type)+'</select></label></div><h3 class="divider">Guest limits</h3><p class="muted">Leave a limit blank for unlimited per guest; use 0 to disable. Storage and abuse controls still apply.</p><div class="grid3">'+quota('photo','Photos',s.photo_limit)+quota('note','Notes',s.note_limit)+quota('tape','Tapes',s.tape_limit)+'</div><label>Tape duration (seconds)<input id="seconds" type="number" min="1" max="60" step="1" required value="'+esc(s.tape_max_seconds)+'"></label><h3 class="divider">Appearance</h3><div class="grid"><label>Guest language<select id="locale">'+options([['en','English'],['sq','Shqip'],['mk','Македонски'],['tr','Türkçe']],a.locale||'en')+'</select></label><label>Theme<select id="theme">'+options([['charcoal','Charcoal'],['burgundy','Burgundy'],['ivory','Ivory']],a.theme||'charcoal')+'</select></label></div><label>Invitation accent<input id="accent" type="color" value="'+esc(/^#[0-9a-f]{6}$/i.test(a.accent||'')?a.accent:'#dcc097')+'"></label><small>These preferences are saved for the guest integration.</small><button class="primary">Save changes</button></fieldset></form></div>';
+ $('settings-form').onsubmit=ev=>{ev.preventDefault();const q=id=>$(id).value===''?null:Number($(id).value);mutate(()=>rpc('memori_update_event',{p_event:e.id,p_title:$('title').value.trim(),p_date:$('date').value,p_type:$('type').value,p_photo:q('photo'),p_note:q('note'),p_tape:q('tape'),p_seconds:q('seconds'),p_appearance:{...a,locale:$('locale').value,theme:$('theme').value,accent:$('accent').value}}),'Event settings saved.');};
+}
+function organizers(){
+ const {event:e,organizers:list}=detailData;
+ $('pane').innerHTML='<div class="panel stack"><h2>Organizer access</h2><p class="muted">An assigned organizer can manage this event and control its reveal after verifying their email.</p><form id="assign" class="fieldline"><label>Organizer email<input id="organizer-email" type="email" maxlength="254" required></label><button class="primary">Assign access</button></form><div class="stack">'+(list.length?list.map(o=>'<div class="row between line"><span>'+esc(o.email)+'</span><button class="danger" data-revoke="'+esc(o.email)+'">Revoke</button></div>').join(''):'<p class="muted">No organizers assigned.</p>')+'</div><a href="../organizer/" target="_blank" rel="noopener">Open organizer sign-in</a><small>Assignments do not send an email automatically. The organizer requests a sign-in link from their dashboard.</small></div>';
+ $('assign').onsubmit=ev=>{ev.preventDefault();const email=$('organizer-email').value.trim().toLowerCase();mutate(()=>rpc('memori_set_organizer',{p_event:e.id,p_email:email,p_enabled:true}),'Organizer access assigned.');};
+ $('pane').querySelectorAll('[data-revoke]').forEach(b=>b.onclick=()=>{if(confirm('Revoke access for '+b.dataset.revoke+'?'))mutate(()=>rpc('memori_set_organizer',{p_event:e.id,p_email:b.dataset.revoke,p_enabled:false}),'Organizer access revoked.');});
+}
+function transition(action,question){
+ if(!detailData||!confirm(question))return;const id=detailData.event.id;mutate(()=>rpc('memori_transition_event',{p_event:id,p_action:action}),'Event status updated.');
+}
+async function mutate(work,success){
+ if(busy)return;busy=true;msg('Saving…');const pane=$('pane');const controls=pane?[...pane.querySelectorAll('button')]:[];const was=controls.map(b=>b.disabled);controls.forEach(b=>b.disabled=true);
+ try{await work();msg(success);busy=false;await refresh(true);}
+ catch(e){msg(humanError(e),true);}
+ finally{busy=false;controls.forEach((b,i)=>b.disabled=was[i]);}
+}
+function createEvent(){
+ if(busy)return;const dialog=document.createElement('dialog');dialog.innerHTML='<form id="new-event" class="stack"><h2>Create event</h2><label>Event name<input id="new-title" required maxlength="160" placeholder="e.g. Arta &amp; Besnik"></label><label>Event date<input id="new-date" type="date" required value="'+esc(localTime(new Date()).slice(0,10))+'"></label><label>Event type<select id="new-type"><option value="wedding">Wedding</option><option value="birthday">Birthday</option><option value="engagement">Engagement</option><option value="other">Other event</option></select></label><p class="muted">Default guest limits: 6 photos, 2 notes, 1 tape of up to 60 seconds.</p><p id="create-error" role="alert" class="notice error" hidden></p><div class="row"><button type="button" id="cancel-create">Cancel</button><button class="primary">Create event</button></div></form>';document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.showModal();
+ $('cancel-create').onclick=()=>dialog.close();$('new-event').onsubmit=async ev=>{ev.preventDefault();if(busy)return;busy=true;const b=ev.currentTarget.querySelector('button.primary');b.disabled=true;try{const id=await rpc('memori_create_event',{p_title:$('new-title').value.trim(),p_event_date:$('new-date').value,p_event_type:$('new-type').value});dialog.close();selected=id;tab='settings';detailData=null;busy=false;await refresh(true);msg('Event created.');}catch(e){$('create-error').textContent=humanError(e);$('create-error').hidden=false;}finally{b.disabled=false;busy=false;}};
+}
+authenticate();
