@@ -47,7 +47,7 @@ async function authenticate(){
   refreshTimer=setInterval(()=>{if(!document.hidden&&!busy)refresh(false)},15000);
  }catch(e){await client.auth.signOut({scope:'local'}).catch(()=>{});login(humanError(e));}
 }
-logout.onclick=async()=>{stop();await client.auth.signOut({scope:'local'});login();};
+logout.onclick=async()=>{closeMemoryViewer();stop();await client.auth.signOut({scope:'local'});login();};
 client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'&&user)setTimeout(()=>login('Your session has ended. Please sign in again.'),0);});
 function msg(text,error=false){const el=$('message');if(el){el.hidden=!text;el.textContent=text;el.classList.toggle('error',error);}}
 function notice(text,error=false){return '<p class="notice'+(error?' error':'')+'">'+esc(text)+'</p>';}
@@ -64,7 +64,7 @@ async function refresh(full=false){
  try{
   if(admin){const role=unwrap(await client.from('admins').select('user_id').eq('user_id',user.id).maybeSingle());if(!role){stop();await client.auth.signOut({scope:'local'});login('Your administrator access was removed.');return;}}
   const next=await getEvents();if(token!==generation||!user)return;const old=selected;
-  events=next;if(!events.some(e=>e.id===selected))selected=events[0]?.id||null;
+  events=next;if(!events.some(e=>e.id===selected)){closeMemoryViewer();selected=events[0]?.id||null;memoryPage=0;memoryFilter='all';}
   $('event-summary').textContent=events.length+' '+(events.length===1?'event':'events')+' · '+events.filter(e=>e.status==='collecting').length+' collecting';
   drawList();
   if(!selected){$('detail').innerHTML='<div class="panel empty stack"><h2>'+ (admin?'Create your first event':'No assigned events')+'</h2><p class="muted">'+(admin?'Create an event to configure its invitation, guest limits and reveal schedule.':'Ask the Memori administrator to assign your verified email to an event. Your event will appear here automatically.')+'</p></div>';detailData=null;}
@@ -74,13 +74,13 @@ async function refresh(full=false){
 }
 function drawList(){
  $('events').innerHTML=events.map(e=>'<button class="event '+(selected===e.id?'selected':'')+'" data-event="'+esc(e.id)+'"><strong>'+esc(e.title)+'</strong><small>'+esc(dateOnly(e.event_date))+'</small><span class="badge">'+esc(statusLabel(e.status))+'</span></button>').join('');
- $('events').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(busy)return;selected=b.dataset.event;tab='overview';detailData=null;generation++;drawList();$('detail').innerHTML=notice('Loading event…');try{await fetchDetail(true,generation)}catch(e){msg(humanError(e),true);}});
+ $('events').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(busy)return;closeMemoryViewer();selected=b.dataset.event;tab='overview';detailData=null;memoryPage=0;memoryFilter='all';generation++;drawList();$('detail').innerHTML=notice('Loading event…');try{await fetchDetail(true,generation)}catch(e){msg(humanError(e),true);}});
 }
 async function fetchDetail(full,token=generation){
  const e=events.find(x=>x.id===selected);if(!e)return;const id=e.id;
  const stats=await rpc('memori_manage_stats',{p_event:id});
  if(token!==generation||selected!==id||!user)return;
- if(!full&&detailData?.event.id===id){detailData.event=e;detailData.stats=stats;updateLive();return;}
+ if(!full&&detailData?.event.id===id){const changed=JSON.stringify(detailData.stats)!==JSON.stringify(stats);detailData.event=e;detailData.stats=stats;updateLive();if(changed&&tab==='memories')loadMemories(id);return;}
  const [settings,organizers,albums]=await Promise.all([
   client.from('event_settings').select('*').eq('event_id',id).single().then(unwrap),
   admin?all(()=>client.from('organizers').select('id,email,created_at').eq('event_id',id).order('email')):Promise.resolve([]),
@@ -105,11 +105,12 @@ function updateLive(){
 }
 function drawDetail(){
  if(!detailData)return;const {event:e,stats:s}=detailData;
- const tabs=[['overview','Overview'],['invite','Invitation'],['reveal','Reveal'],...(admin?[['settings','Settings'],['organizers','Organizers']]:[])];
+ const tabs=[['overview','Overview'],['invite','Invitation'],['memories','Memories'],['reveal','Reveal'],...(admin?[['settings','Settings'],['organizers','Organizers']]:[])];
  $('detail').innerHTML='<div class="stack"><div class="row between"><div><h2 id="detail-title">'+esc(e.title)+'</h2><p class="muted">'+esc(dateOnly(e.event_date))+' · '+esc(e.event_type)+'</p></div><span class="badge" id="detail-status">'+esc(statusLabel(e.status))+'</span></div><div id="stats" class="stats">'+statHTML(s)+'</div><div class="row between"><small id="last-sync" aria-live="polite"></small><small>Ready contributions only</small></div><nav class="tabs" aria-label="Event management">'+tabs.map(([k,label])=>'<button data-tab="'+k+'" class="'+(tab===k?'active':'')+'" aria-pressed="'+(tab===k)+'">'+label+'</button>').join('')+'</nav><div id="pane" class="stack"></div></div>';
  $('detail').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(busy)return;tab=b.dataset.tab;drawDetail()});
  if(tab==='overview')overview();
  if(tab==='invite')invitation();
+ if(tab==='memories')memories();
  if(tab==='reveal')reveal();
  if(tab==='settings')settings();
  if(tab==='organizers')organizers();
@@ -117,21 +118,59 @@ function drawDetail(){
 }
 function overview(){
  const {event:e,settings:s}=detailData;
- $('pane').innerHTML='<div class="panel stack"><h2>Collection</h2><p class="muted">The guest count includes registered attendees. Contributors have at least one verified memory.</p><div class="grid3"><div><small>Photos per guest</small><h2>'+esc(s.photo_limit??'Unlimited')+'</h2></div><div><small>Notes per guest</small><h2>'+esc(s.note_limit??'Unlimited')+'</h2></div><div><small>Tapes per guest</small><h2>'+esc(s.tape_limit??'Unlimited')+'</h2></div></div><div class="divider"><strong id="pending"></strong></div><div class="row"><button id="start-now" class="primary">Start collection</button><button id="prepare-now">Close collection</button></div></div><div class="panel stack"><h2>Recorded media</h2><div class="row between"><h1 id="stored">—</h1><small>Contribution and album bytes</small></div><p class="muted">Database-recorded sizes, including retained removed media. Object storage is not connected yet; this is not a provider billing meter.</p></div><div class="panel stack"><h2>Reveal schedule</h2><p>Collection closes: '+esc(fmtDate(e.collection_closes_at))+'</p><p>Album reveal: '+esc(fmtDate(e.scheduled_reveal_at))+'</p>'+(e.guest_access_until?'<p>Guest access ends: '+esc(fmtDate(e.guest_access_until))+'</p>':'')+'</div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Collection</h2><p class="muted">The guest count includes registered attendees. Contributors have at least one verified memory.</p><div class="grid3"><div><small>Photos per guest</small><h2>'+esc(s.photo_limit??'Unlimited')+'</h2></div><div><small>Notes per guest</small><h2>'+esc(s.note_limit??'Unlimited')+'</h2></div><div><small>Tapes per guest</small><h2>'+esc(s.tape_limit??'Unlimited')+'</h2></div></div><div class="divider"><strong id="pending"></strong></div><div class="row"><button id="start-now" class="primary">Start collection</button><button id="prepare-now">Close collection</button></div></div><div class="panel stack"><h2>Recorded media</h2><div class="row between"><h1 id="stored">—</h1><small>Contribution and album bytes</small></div><p class="muted">Recorded and reserved media bytes, including retained removed media. The development project stops accepting new media at 800 MB total; this is not a provider billing meter.</p></div><div class="panel stack"><h2>Reveal schedule</h2><p>Collection closes: '+esc(fmtDate(e.collection_closes_at))+'</p><p>Album reveal: '+esc(fmtDate(e.scheduled_reveal_at))+'</p>'+(e.guest_access_until?'<p>Guest access ends: '+esc(fmtDate(e.guest_access_until))+'</p>':'')+'</div>';
  $('start-now').onclick=()=>transition('start','Start accepting memories for this event?');
  $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation? This cannot be undone from the dashboard.');
 }
 function invitation(){
  const url=new URL('../invite/',location.href);url.searchParams.set('event',detailData.event.join_code);const target=url.href;
- $('pane').innerHTML='<div class="panel stack"><h2>Guest invitation</h2><p class="muted">Share this unique link only with intended guests.</p><img class="qr" id="qr" alt="Event invitation QR code"><label>Event link<input id="invite-url" readonly value="'+esc(target)+'"></label><div class="row"><button id="copy" class="primary">Copy link</button><a id="download-qr" class="button" download="memori-invitation.png" hidden>Download QR</a></div><p class="notice">Development link: guest collection will be connected in the next phase. Do not distribute this QR to real guests yet.</p></div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Guest invitation</h2><p class="muted">Share this unique link only with intended guests.</p><img class="qr" id="qr" alt="Event invitation QR code"><label>Event link<input id="invite-url" readonly value="'+esc(target)+'"></label><div class="row"><button id="copy" class="primary">Copy link</button><a id="download-qr" class="button" download="memori-invitation.png" hidden>Download QR</a></div><p class="notice">Guest collection is connected for development testing. Do not distribute to real guests until the full album workflow and anti-abuse controls are verified.</p></div>';
  $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(target);msg('Invitation link copied.')}catch{$('invite-url').select();msg('Select and copy the invitation link.');}};
  const im=$('qr'),download=$('download-qr');
  QRCode.toDataURL(target,{width:720,margin:4,errorCorrectionLevel:'M'}).then(data=>{im.src=data;download.href=data;download.hidden=false}).catch(()=>msg('Could not generate QR. Copy the event link instead.',true));
 }
+let memoryFilter='all',memoryPage=0,viewer=null;
+function closeMemoryViewer(){if(viewer){viewer.close();viewer=null}}
+function memories(){
+ const id=detailData.event.id;
+ $('pane').innerHTML='<div class="panel stack"><div class="row between"><h2>Memories</h2><button id="memory-refresh">Refresh</button></div><div class="row" id="memory-filters">'+[['all','All'],['photo','Photos'],['note','Notes'],['tape','Tapes']].map(([k,l])=>'<button data-kind="'+k+'" aria-pressed="'+(k===memoryFilter)+'">'+l+'</button>').join('')+'</div><div id="memory-list" class="stack" aria-live="polite">'+notice('Loading memories…')+'</div><div class="row between"><button id="memory-prev">Previous</button><small id="memory-page"></small><button id="memory-next">Next</button></div></div>';
+ $('memory-refresh').onclick=()=>loadMemories(id);
+ $('memory-prev').onclick=()=>{if(memoryPage>0){memoryPage--;loadMemories(id)}};
+ $('memory-next').onclick=()=>{memoryPage++;loadMemories(id)};
+ $('memory-filters').querySelectorAll('button').forEach(b=>b.onclick=()=>{memoryFilter=b.dataset.kind;memoryPage=0;memories()});
+ loadMemories(id);
+}
+let memoryLoad=0;
+async function loadMemories(id){
+ const token=++memoryLoad, list=$('memory-list');if(!list||selected!==id||tab!=='memories')return;
+ try{
+ const pageSize=30;let q=client.from('contributions').select('id,kind,status,note_payload,media_key,media_bytes,duration_seconds,created_at,guest_id,guests(display_name)',{count:'exact'}).eq('event_id',id).neq('status','removed').order('created_at',{ascending:false}).order('id');
+ if(memoryFilter!=='all')q=q.eq('kind',memoryFilter);
+ const {data,error,count}=await q.range(memoryPage*pageSize,memoryPage*pageSize+pageSize-1);if(error)throw error;
+ if(token!==memoryLoad||!list.isConnected||selected!==id||tab!=='memories')return;
+ if(!data.length&&memoryPage){memoryPage=0;loadMemories(id);return;}
+ list.innerHTML=data.length?data.map(m=>'<div class="row between line"><div><strong>'+esc(m.guests?.display_name||'Guest')+'</strong><p class="muted">'+esc({photo:'Photo',note:'Note',tape:'Tape'}[m.kind])+' · '+esc(m.status)+' · '+esc(fmtDate(m.created_at))+'</p></div><div class="row">'+(m.status==='ready'?'<button data-view="'+esc(m.id)+'">View</button>':'')+'<button class="danger" data-remove="'+esc(m.id)+'" '+(!['collecting','preparing'].includes(detailData.event.status)?'disabled':'')+'>Remove</button></div></div>').join(''):'<p class="muted">No memories yet.</p>';
+ $('memory-page').textContent='Page '+(memoryPage+1)+' · '+Number(count||0)+' memories';$('memory-prev').disabled=memoryPage===0;$('memory-next').disabled=(memoryPage+1)*pageSize>=Number(count||0);
+ list.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>viewMemory(data.find(m=>m.id===b.dataset.view),id));
+ list.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this memory from the album?'))return;await mutate(()=>rpc('memori_moderate_contribution',{p_event:id,p_contribution:b.dataset.remove,p_remove:true,p_pinned:false}),'Memory removed.');});
+ }catch(e){if(token===memoryLoad&&list.isConnected)list.innerHTML=notice(humanError(e),true);}
+}
+async function viewMemory(m,id){
+ if(!m||m.status!=='ready'||selected!==id)return;closeMemoryViewer();
+ const dialog=document.createElement('dialog');viewer=dialog;
+ dialog.innerHTML='<div class="stack"><div class="row between"><h2>'+esc(m.guests?.display_name||'Guest')+'</h2><button id="close-memory">Close</button></div><div id="memory-content" class="stack"><p class="muted">Loading…</p></div></div>';
+ document.body.append(dialog);let objectUrl;dialog.onclose=()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);dialog.remove();if(viewer===dialog)viewer=null};dialog.querySelector('#close-memory').onclick=()=>dialog.close();dialog.showModal();
+ const box=dialog.querySelector('#memory-content');
+ if(m.kind==='note'){box.replaceChildren();const paper=document.createElement('p');paper.className='memory-note';paper.textContent=m.note_payload?.text||'';box.append(paper);return;}
+ try{
+  const blob=unwrap(await client.storage.from('memori-media').download(m.media_key));if(!dialog.open)return;
+  objectUrl=URL.createObjectURL(blob);const media=document.createElement(m.kind==='photo'?'img':'audio');media.src=objectUrl;if(m.kind==='photo'){media.alt='Photograph contributed by '+(m.guests?.display_name||'Guest');media.className='memory-photo';}else{media.controls=true;media.preload='metadata';}box.replaceChildren(media);
+ }catch(e){if(dialog.open)box.innerHTML=notice(humanError(e),true);}
+}
 function reveal(){
  const {event:e,stats:s,albums}=detailData;const locked=['revealed','archived'].includes(e.status);
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Video rendering and private delivery are not connected in Phase 2.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Video rendering and private album delivery are not connected yet.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
  $('schedule').onsubmit=ev=>{ev.preventDefault();const c=$('close').value,r=$('when').value;if(c&&r&&new Date(c)>new Date(r)){msg('Collection must close before or at reveal.',true);return;}mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:c?new Date(c).toISOString():null,p_reveal:r?new Date(r).toISOString():null}),'Schedule saved.');};
  $('clear-schedule').onclick=()=>{if(confirm('Clear both scheduled times?'))mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:null,p_reveal:null}),'Schedule cleared.')};
  $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation?');
@@ -141,7 +180,7 @@ function quota(name,label,val){return '<label>'+label+'<input id="'+name+'" type
 function options(values,current){return values.map(([v,l])=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(l)+'</option>').join('');}
 function settings(){
  const {event:e,settings:s}=detailData,a=s.appearance||{},locked=!['upcoming','collecting'].includes(e.status);
- $('pane').innerHTML='<div class="panel stack"><h2>Event details</h2>'+(locked?notice('Event settings are locked once album preparation begins.'):'')+'<form id="settings-form" class="stack"><fieldset '+(locked?'disabled':'')+' class="stack settings-fields"><label>Event name<input id="title" maxlength="160" required value="'+esc(e.title)+'"></label><div class="grid"><label>Event date<input id="date" type="date" required value="'+esc(e.event_date)+'"></label><label>Event type<select id="type">'+options([['wedding','Wedding'],['birthday','Birthday'],['engagement','Engagement'],['other','Other event']],e.event_type)+'</select></label></div><h3 class="divider">Guest limits</h3><p class="muted">Leave a limit blank for unlimited per guest; use 0 to disable. Storage and abuse controls still apply.</p><div class="grid3">'+quota('photo','Photos',s.photo_limit)+quota('note','Notes',s.note_limit)+quota('tape','Tapes',s.tape_limit)+'</div><label>Tape duration (seconds)<input id="seconds" type="number" min="1" max="60" step="1" required value="'+esc(s.tape_max_seconds)+'"></label><h3 class="divider">Appearance</h3><div class="grid"><label>Guest language<select id="locale">'+options([['en','English'],['sq','Shqip'],['mk','Македонски'],['tr','Türkçe']],a.locale||'en')+'</select></label><label>Theme<select id="theme">'+options([['charcoal','Charcoal'],['burgundy','Burgundy'],['ivory','Ivory']],a.theme||'charcoal')+'</select></label></div><label>Invitation accent<input id="accent" type="color" value="'+esc(/^#[0-9a-f]{6}$/i.test(a.accent||'')?a.accent:'#dcc097')+'"></label><small>These preferences are saved for the guest integration.</small><button class="primary">Save changes</button></fieldset></form></div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Event details</h2>'+(locked?notice('Event settings are locked once album preparation begins.'):'')+'<form id="settings-form" class="stack"><fieldset '+(locked?'disabled':'')+' class="stack settings-fields"><label>Event name<input id="title" maxlength="160" required value="'+esc(e.title)+'"></label><div class="grid"><label>Event date<input id="date" type="date" required value="'+esc(e.event_date)+'"></label><label>Event type<select id="type">'+options([['wedding','Wedding'],['birthday','Birthday'],['engagement','Engagement'],['other','Other event']],e.event_type)+'</select></label></div><h3 class="divider">Guest limits</h3><p class="muted">Leave a limit blank for unlimited per guest; use 0 to disable. Storage and abuse controls still apply.</p><div class="grid3">'+quota('photo','Photos',s.photo_limit)+quota('note','Notes',s.note_limit)+quota('tape','Tapes',s.tape_limit)+'</div><label>Tape duration (seconds)<input id="seconds" type="number" min="1" max="60" step="1" required value="'+esc(s.tape_max_seconds)+'"></label><h3 class="divider">Appearance</h3><div class="grid"><label>Guest language<select id="locale">'+options([['en','English'],['sq','Shqip'],['mk','Македонски'],['tr','Türkçe']],a.locale||'en')+'</select></label><label>Theme<select id="theme">'+options([['charcoal','Charcoal'],['burgundy','Burgundy'],['ivory','Ivory']],a.theme||'charcoal')+'</select></label></div><label>Invitation accent<input id="accent" type="color" value="'+esc(/^#[0-9a-f]{6}$/i.test(a.accent||'')?a.accent:'#dcc097')+'"></label><small>These preferences appear on the guest invitation.</small><button class="primary">Save changes</button></fieldset></form></div>';
  $('settings-form').onsubmit=ev=>{ev.preventDefault();const q=id=>$(id).value===''?null:Number($(id).value);mutate(()=>rpc('memori_update_event',{p_event:e.id,p_title:$('title').value.trim(),p_date:$('date').value,p_type:$('type').value,p_photo:q('photo'),p_note:q('note'),p_tape:q('tape'),p_seconds:q('seconds'),p_appearance:{...a,locale:$('locale').value,theme:$('theme').value,accent:$('accent').value}}),'Event settings saved.');};
 }
 function organizers(){

@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "build": "esbuild src.js --bundle --minify --format=iife --target=es2020 --outfile=app.js"
+    "build": "esbuild src.js --bundle --minify --format=iife --target=es2020 --outfile=app.js && esbuild guest-src.js --bundle --minify --format=iife --target=es2020 --outfile=guest-app.js"
   },
   "keywords": [],
   "author": "",
