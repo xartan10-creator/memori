@@ -60,16 +60,20 @@ async function init(joinCode){
  const state=await refresh();safeSet('memori-last-event',code);return state;
 }
 async function join(name){
+ if(guest)return guest;
  unwrap(await sb.rpc('memori_join_event',{p_code:code,p_display_name:name.trim()}));
  return await getGuest();
 }
 function openForCollection(){const close=event?.collection_closes_at||event?.scheduled_reveal_at;return event?.status==='collecting'&&(!close||Date.parse(close)>Date.now());}
 async function imageBlob(input){
- let source=input instanceof Blob?URL.createObjectURL(input):input;let im=new Image();
- try{await new Promise((ok,bad)=>{im.onload=ok;im.onerror=()=>bad(Error('Invalid photograph'));im.src=source;});
- if(!im.naturalWidth||!im.naturalHeight)throw Error('Invalid photograph');
- const canvas=document.createElement('canvas');let size=Math.min(1,1400/Math.max(im.naturalWidth,im.naturalHeight));
- let quality=.82;for(let i=0;i<10;i++){canvas.width=Math.max(1,Math.round(im.naturalWidth*size));canvas.height=Math.max(1,Math.round(im.naturalHeight*size));const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);const b=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',quality));if(b&&b.size<=400000)return b;quality=Math.max(.5,quality-.06);size*=.83;}
+ const isCanvas=input instanceof HTMLCanvasElement;
+ let source=input instanceof Blob?URL.createObjectURL(input):input;let im=isCanvas?input:new Image();
+ try{if(!isCanvas)await new Promise((ok,bad)=>{im.onload=ok;im.onerror=()=>bad(Error('Invalid photograph'));im.src=source;});
+ const width=im.naturalWidth||im.width,height=im.naturalHeight||im.height;
+ if(!width||!height)throw Error('Invalid photograph');
+ // Preserve the camera frame and EXIF orientation as decoded by the browser. Encode only once.
+ const canvas=document.createElement('canvas');let size=Math.min(1,1440/Math.max(width,height));
+ let quality=.84;for(let i=0;i<10;i++){canvas.width=Math.max(1,Math.round(width*size));canvas.height=Math.max(1,Math.round(height*size));const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);const b=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',quality));if(b&&b.size<=400000)return b;if(i%2===0&&quality>.57)quality=Math.max(.56,quality-.09);else{size*=.85;quality=Math.min(.82,quality+.04);}}
  throw Error('Photograph could not be compressed');
  }finally{if(input instanceof Blob)URL.revokeObjectURL(source);}
 }
@@ -106,5 +110,39 @@ async function submit(kind,input){
  await save(row);return await send(row);
 }
 async function retry(){const rows=await pending();const results=[];for(const row of rows){inPage.set(row.id,row);const r=await send(row);results.push(r);if(r.status==='queued')break;}return results;}
+// Read only this authenticated guest's verified photos through existing RLS.
+async function photos(offset=0,limit=24){
+ if(!event||!guest||!session)return [];
+ return unwrap(await sb.from('contributions').select('id,media_key,created_at').eq('event_id',event.id).eq('guest_id',guest.id).eq('kind','photo').eq('status','ready').order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+limit-1));
+}
+async function photoBlob(photo){
+ if(!event||!guest||!uuid.test(photo?.id)||photo.media_key!==event.id+'/contributions/'+photo.id)throw Error('Photo unavailable');
+ return unwrap(await sb.storage.from('memori-media').download(photo.media_key));
+}
+const cleanupKey=()=>event&&session?'memori-photo-cleanup:'+event.id+':'+session.user.id:null;
+function cleanupIds(){try{return (JSON.parse(safeGet(cleanupKey())||'[]')).filter(id=>uuid.test(id)).slice(0,100)}catch{return []}}
+function setCleanup(id,waiting){const ids=new Set(cleanupIds());waiting?ids.add(id):ids.delete(id);safeSet(cleanupKey(),JSON.stringify([...ids].slice(0,100)))}
+async function removePhoto(id){
+ if(!event||!guest||!uuid.test(id))throw Error('Photo unavailable');
+ let current=unwrap(await sb.auth.getSession()).session;if(!current||current.user.id!==session.user.id)throw Error('Session unavailable');
+ let last=null;
+ for(let i=0;i<3;i++){
+  try{
+   const response=await fetch(PROJECT_URL+'/functions/v1/memori-photo',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'x-memori-event':event.id,'x-memori-photo':id},signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(20000):undefined});
+   if(response.status===401&&i===0){current=unwrap(await sb.auth.refreshSession()).session;if(!current||current.user.id!==session.user.id)throw Error('Session unavailable');continue;}
+   const result=await response.json();
+   if(result.status==='removed'){last=result;if(result.cleanup==='complete'){setCleanup(id,false);return result;}setCleanup(id,true);}
+   if(response.status<500&&result.status!=='removed'){setCleanup(id,false);throw Object.assign(Error('Photo cannot be removed'),{permanent:true});}
+  }catch(e){if(e.permanent)throw e;report('photo-removal',e);}
+ }
+ if(last)return last;
+ // If no response confirmed the removal, let the guest retry explicitly.
+ throw Error('Removal interrupted');
+}
+let cleaning=false;
+async function retryPhotoCleanup(){
+ if(cleaning||!navigator.onLine)return;
+ cleaning=true;try{for(const id of cleanupIds().slice(0,2)){try{await removePhoto(id)}catch{}}}finally{cleaning=false;}
+}
 const draftKey=()=>event&&session?'memori-note-'+event.id+'-'+session.user.id:null;
-window.MemoriGuest={init,refresh,join,submit,retry,pending,openForCollection,quota,readDraft:()=>safeGet(draftKey()),writeDraft:v=>safeSet(draftKey(),v||null),lastEvent:()=>safeGet('memori-last-event')};
+window.MemoriGuest={init,refresh,join,submit,retry,pending,openForCollection,quota,photos,photoBlob,removePhoto,retryPhotoCleanup,readDraft:()=>safeGet(draftKey()),writeDraft:v=>safeSet(draftKey(),v||null),lastEvent:()=>safeGet('memori-last-event')};
