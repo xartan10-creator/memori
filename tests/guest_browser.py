@@ -65,12 +65,22 @@ with sync_playwright() as p:
  assert page.locator('#feature0').inner_text().startswith('6')
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible',timeout=15000);assert page.locator('#closingNotice').is_visible();page.locator('#bn').click();page.locator('#note').fill('A beautiful wedding');page.locator('#noteDone').click();page.locator('#sealNote').click();page.locator('#letterDone').wait_for(state='visible',timeout=15000);assert guest['note_count']==1
  page.locator('#bc').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=8000);assert page.locator('#video').evaluate("el=>getComputedStyle(el).objectFit")=='contain'
+ page.wait_for_function("document.querySelector('#viewfinder').classList.contains('framed')")
+ assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-document.querySelector('#video').videoWidth/document.querySelector('#video').videoHeight)<.02")
+ assert page.evaluate("document.fonts.ready.then(()=>document.fonts.check('600 14px Manrope'))")
+ assert 'Manrope' in page.locator('#bc').evaluate("el=>getComputedStyle(el).fontFamily")
+ assert page.locator('#bc').evaluate("el=>getComputedStyle(el).borderTopWidth")=='0px'
+ assert page.evaluate('''()=>{const el=document.querySelector('#counter'),t=new Touch({identifier:1,target:el,clientX:70,clientY:100});const tap=()=>{el.dispatchEvent(new TouchEvent('touchstart',{touches:[t],bubbles:true,cancelable:true}));return el.dispatchEvent(new TouchEvent('touchend',{changedTouches:[t],bubbles:true,cancelable:true}));};return tap()&&!tap();}''')
+ page.set_viewport_size({'width':320,'height':568});page.wait_for_timeout(300)
+ assert page.evaluate("document.querySelector('#guestNav').getBoundingClientRect().bottom<=innerHeight+2")
+ assert page.evaluate("Math.abs(document.querySelector('#viewfinder').clientWidth/document.querySelector('#viewfinder').clientHeight-document.querySelector('#video').videoWidth/document.querySelector('#video').videoHeight)<.02")
+ page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);page.screenshot(path='/tmp/memori-v111-camera.png')
  if zoom:
   page.locator('#zoomPlus').click();page.wait_for_function("document.querySelector('#zoomReadout').textContent==='1.2×'");page.locator('#zoomMinus').click();page.wait_for_function("document.querySelector('#zoomReadout').textContent==='1×'")
  else:assert not page.locator('#zoomControls').is_visible()
  page.locator('#shutter').click();page.wait_for_function("document.querySelector('#counter').textContent.startsWith('5/6')",timeout=15000);assert guest['photo_count']==1
  page.locator('#lastPhoto').wait_for(state='visible',timeout=15000)
- page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').first.wait_for(state='visible',timeout=15000);page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("document.querySelector('#galleryFullImage').naturalWidth>0");assert page.locator('#galleryFullImage').evaluate("el=>getComputedStyle(el).filter")!='none'
+ page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').first.wait_for(state='visible',timeout=15000);page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("document.querySelector('#galleryFullImage').naturalWidth>0");assert 'contrast(1.17)' in page.locator('#galleryFullImage').evaluate("el=>getComputedStyle(el).filter")
  page.screenshot(path='/tmp/memori-v11-gallery-viewer.png',full_page=True)
  page.once('dialog',lambda d:d.accept());page.locator('#galleryDelete').click();page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('6/6')");assert guest['photo_count']==0
  # Import from the gallery (simulated camera JPEG generated with a real canvas).
@@ -81,13 +91,19 @@ with sync_playwright() as p:
   page.locator('#upload').set_input_files(f.name)
   page.wait_for_function("document.querySelector('#galleryQuota').textContent.startsWith('5/6')",timeout=15000)
  assert guest['photo_count']==1
- page.locator('#galleryGrid .galleryTile').first.wait_for(state='visible');page.screenshot(path='/tmp/memori-v11-gallery.png',full_page=True)
+ page.wait_for_function("document.querySelector('#galleryGrid .galleryTile img')?.classList.contains('photoReady')&&Number(getComputedStyle(document.querySelector('#galleryGrid .galleryTile img')).opacity)>.95");page.screenshot(path='/tmp/memori-v11-gallery.png',full_page=True)
  page.locator('#galleryClose').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=10000)
  fail_next=True;page.locator('#shutter').click();page.locator('#liveCapture').get_by_text('Memory is waiting in this tab only' if broken_storage else 'One memory is waiting',exact=False).wait_for(timeout=15000)
  if broken_storage:
   page.evaluate("window.dispatchEvent(new Event('online'))");page.wait_for_function("document.querySelector('#counter').textContent.startsWith('4/6')",timeout=15000)
  page.reload();page.wait_for_function("document.querySelector('#name').value==='Guest Test'");page.wait_for_function("document.querySelector('#feature0').textContent.startsWith('6')");page.wait_for_timeout(1500);assert signup_count==1;assert guest['photo_count']==2
- page.locator('#start').click();page.locator('#capture').wait_for(state='visible');page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').nth(1).wait_for(state='visible');page.locator('#galleryGrid .galleryTile').first.click();page.locator('#galleryNext').click();assert page.locator('#galleryTitle').inner_text()=='Photo 2 / 2';page.keyboard.press('ArrowLeft');assert page.locator('#galleryTitle').inner_text()=='Photo 1 / 2';page.locator('#galleryClose').click();page.locator('#bt').click();page.locator('#rec').click();page.wait_for_timeout(1400);page.locator('#tapeStop').click();page.locator('#tapeSave').wait_for(state='visible',timeout=10000);page.locator('#tapeSave').click();page.locator('#tapeComplete').wait_for(state='visible',timeout=18000);assert guest['tape_count']==1
+ page.locator('#start').click();page.locator('#capture').wait_for(state='visible');page.locator('#galleryOpen').click();page.locator('#galleryGrid .galleryTile').nth(1).wait_for(state='visible');page.locator('#galleryGrid .galleryTile').first.evaluate("el=>el._testMarker=true");page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("!viewerBusy&&document.querySelector('#galleryFullImage').naturalWidth>0")
+ first_src=page.locator('#galleryFullImage').get_attribute('src')
+ page.locator('#galleryNext').click();assert page.locator('#galleryTitle').inner_text()=='Photo 2 / 2';page.wait_for_function("!viewerBusy");assert page.locator('#galleryFullImage').get_attribute('src')!=first_src
+ frame=page.locator('#galleryImageFrame').bounding_box();x=frame['x']+frame['width']/2;y=frame['y']+frame['height']/2
+ page.mouse.move(x-55,y);page.mouse.down();page.mouse.move(x+80,y,steps=5);page.mouse.up();page.wait_for_function("!viewerBusy&&galleryIndex===0");assert page.locator('#galleryFullImage').get_attribute('src')==first_src
+ page.locator('#galleryBack').click();assert page.locator('#galleryGrid .galleryTile').first.evaluate("el=>el._testMarker") is True
+ page.locator('#galleryGrid .galleryTile').first.click();page.wait_for_function("!viewerBusy");page.keyboard.press('ArrowRight');page.wait_for_function("!viewerBusy&&galleryIndex===1");page.keyboard.press('ArrowLeft');page.wait_for_function("!viewerBusy&&galleryIndex===0");assert page.locator('#galleryTitle').inner_text()=='Photo 1 / 2';page.locator('#galleryClose').click();page.locator('#bt').click();page.locator('#rec').click();page.wait_for_timeout(1400);page.locator('#tapeStop').click();page.locator('#tapeSave').wait_for(state='visible',timeout=10000);page.locator('#tapeSave').click();page.locator('#tapeComplete').wait_for(state='visible',timeout=18000);assert guest['tape_count']==1
  page.locator('.exit').click()
  for language,title in [('sq','Fotot e mia'),('mk','Мои фотографии'),('tr','Fotoğraflarım'),('en','My Photos')]:
   page.locator('#lang').select_option(language);assert page.locator('#galleryTitle').text_content()==title
