@@ -41,15 +41,21 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/tmp/chromium'),args=['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'])
  context=browser.new_context(viewport={'width':390,'height':844},permissions=['camera','microphone'])
  page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.route('https://vyihjpcorwmglqxrevec.supabase.co/**',fake);page.route('https://fonts.googleapis.com/**',lambda route:route.abort())
+ # Simulate Safari-like denied outbox writes and browsers lacking randomUUID.
+ broken_storage=os.environ.get('MEMORI_TEST_STORAGE_ERROR')=='1'
+ if broken_storage:
+  page.add_init_script("Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true});const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(row){if(this.name==='memories')throw new DOMException('Storage denied','DataCloneError');return put.apply(this,arguments);};")
  page.goto(base+'/invite/?event='+code);page.locator('#eventTitle').wait_for();page.wait_for_function("document.querySelector('#eventTitle').textContent==='Test wedding'");page.locator('#name').fill('Guest Test')
  assert page.locator('#feature0').inner_text().startswith('6')
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible',timeout=15000);page.locator('#bn').click();page.locator('#note').fill('A beautiful wedding');page.locator('#noteDone').click();page.locator('#sealNote').click();page.locator('#letterDone').wait_for(state='visible',timeout=15000);assert guest['note_count']==1
  page.locator('#bc').click();page.wait_for_function("document.querySelector('#video').videoWidth>0",timeout=8000);page.locator('#shutter').click();page.wait_for_function("document.querySelector('#counter').textContent.startsWith('5/6')",timeout=15000);assert guest['photo_count']==1
- fail_next=True;page.locator('#shutter').click();page.locator('#liveCapture').get_by_text('One memory is waiting',exact=False).wait_for(timeout=15000)
+ fail_next=True;page.locator('#shutter').click();page.locator('#liveCapture').get_by_text('Memory is waiting in this tab only' if broken_storage else 'One memory is waiting',exact=False).wait_for(timeout=15000)
+ if broken_storage:
+  page.locator('#liveCapture').get_by_role('button',name='Retry').click();page.wait_for_function("document.querySelector('#counter').textContent.startsWith('4/6')",timeout=15000)
  page.reload();page.wait_for_function("document.querySelector('#name').value==='Guest Test'");page.wait_for_function("document.querySelector('#feature0').textContent.startsWith('6')");page.wait_for_timeout(1500);assert signup_count==1;assert guest['photo_count']==2
  page.locator('#start').click();page.locator('#capture').wait_for(state='visible');page.locator('#bt').click();page.locator('#rec').click();page.wait_for_timeout(1400);page.locator('#tapeStop').click();page.locator('#tapeSave').wait_for(state='visible',timeout=10000);page.locator('#tapeSave').click();page.locator('#tapeComplete').wait_for(state='visible',timeout=18000);assert guest['tape_count']==1
  assert not errors,errors
- print('Guest browser smoke tests passed: actual camera/mic simulations, notes, JPEG/WAV encoding, retry, returning guest, quotas.')
+ print('Guest browser smoke tests passed:', 'storage denied + UUID fallback + in-tab retry' if broken_storage else 'durable outbox + reload retry', 'camera/mic, note, JPEG/WAV, returning guest, quotas.')
  page.screenshot(path='/tmp/memori-live-guest.png',full_page=True)
  browser.close()
 server.shutdown()

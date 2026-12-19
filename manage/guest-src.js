@@ -6,11 +6,44 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unwrap=({data,error})=>{if(error)throw error;return data};
 let session,event,code,guest;
 const quota=k=>event?.[k+'_limit'];
-const idb=()=>new Promise((resolve,reject)=>{let req=indexedDB.open(DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('memories',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
-async function dbOp(mode,fn){let db=await idb();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('memories',mode);const request=fn(tx.objectStore('memories'));let result;request.onsuccess=()=>result=request.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('Storage unavailable'));});}finally{db.close();}}
-const pending=async()=>{if(!event||!session)return [];const all=await dbOp('readonly',s=>s.getAll());return all.filter(x=>x.event===event.id&&x.user===session.user.id);};
-const remove=id=>dbOp('readwrite',s=>s.delete(id));
-const save=x=>dbOp('readwrite',s=>s.put(x));
+// Keep local backup best-effort: browser storage failures must never block online saves.
+// ArrayBuffer records avoid browser-specific IndexedDB Blob serialization issues.
+const inPage=new Map(),finished=new Set();
+const report=(stage,error)=>console.warn('Memori guest:',stage,error?.name||'Error');
+function clientId(){
+ if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+ const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+ return h.replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
+}
+const idb=()=>new Promise((resolve,reject)=>{
+ let req,settled=false;const finish=(error,db)=>{if(settled){db?.close();return;}settled=true;clearTimeout(timer);error?reject(error):resolve(db)};
+ const timer=setTimeout(()=>finish(Error('Storage timeout')),2500);
+ try{req=indexedDB.open(DB,1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('memories'))req.result.createObjectStore('memories',{keyPath:'id'});};req.onsuccess=()=>finish(null,req.result);req.onerror=()=>finish(req.error||Error('Storage unavailable'));req.onblocked=()=>finish(Error('Storage blocked'));}catch(error){finish(error);}
+});
+async function dbOp(mode,fn){let db=await idb();try{return await new Promise((resolve,reject)=>{
+ let tx,request,result;const timer=setTimeout(()=>{try{tx?.abort();}catch{}reject(Error('Storage timeout'));},3000);
+ const fail=e=>{clearTimeout(timer);reject(e||Error('Storage unavailable'))};
+ try{tx=db.transaction('memories',mode);tx.oncomplete=()=>{clearTimeout(timer);resolve(result)};tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error);request=fn(tx.objectStore('memories'));request.onsuccess=()=>result=request.result;}catch(e){try{tx?.abort()}catch{}fail(e)}
+ });}finally{db.close();}}
+const blobOf=row=>row.blob instanceof Blob?row.blob:new Blob([row.bytes],{type:row.mime});
+const readBytes=blob=>typeof blob.arrayBuffer==='function'?blob.arrayBuffer():new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsArrayBuffer(blob);});
+const pending=async()=>{
+ if(!event||!session)return [];
+ const rows=new Map(inPage);
+ try{for(const row of await dbOp('readonly',s=>s.getAll()))if(!rows.has(row.id))rows.set(row.id,{...row,durable:true});}catch(e){report('outbox-read',e);}
+ return [...rows.values()].filter(x=>!finished.has(x.id)&&x.event===event.id&&x.user===session.user.id).sort((a,b)=>a.created-b.created);
+};
+async function remove(id){
+ finished.add(id);inPage.delete(id);
+ try{await dbOp('readwrite',s=>s.delete(id))}catch(e){report('outbox-cleanup',e);}
+}
+async function save(row){
+ inPage.set(row.id,row);
+ try{const {blob,durable,...rest}=row;const bytes=await readBytes(blob);
+  await dbOp('readwrite',s=>s.put({...rest,bytes,mime:blob.type}));row.durable=true;
+ }catch(e){report('outbox-write',e);}
+}
 function safeGet(k){try{return localStorage.getItem(k)}catch{return null}}
 function safeSet(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch{}}
 async function getGuest(){
@@ -44,7 +77,7 @@ async function audioBlob(input){
  const Ctx=window.AudioContext||window.webkitAudioContext,Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
  if(!Ctx||!Offline)throw Error('Audio conversion unavailable');
  const ctx=new Ctx();let decoded;
- try{decoded=await ctx.decodeAudioData(await input.arrayBuffer());}finally{await ctx.close().catch(()=>{});}
+ try{decoded=await ctx.decodeAudioData(await readBytes(input));}finally{await ctx.close().catch(()=>{});}
  const n=Math.min(Math.floor(decoded.duration*16000),Math.floor((event.tape_max_seconds||60)*16000));if(n<1)throw Error('Empty recording');
  const off=new Offline(1,n,16000),source=off.createBufferSource();source.buffer=decoded;source.connect(off.destination);source.start();
  const rendered=await off.startRendering(),pcm=rendered.getChannelData(0),v=new DataView(new ArrayBuffer(44+2*n));const tag=(i,s)=>{for(let j=0;j<s.length;j++)v.setUint8(i+j,s.charCodeAt(j))};
@@ -53,23 +86,25 @@ async function audioBlob(input){
  return new Blob([v.buffer],{type:'audio/wav'});
 }
 async function send(row){
+ const queued=()=>({status:'queued',kind:row.kind,durable:!!row.durable});
  try{
+  const blob=blobOf(row);
   let current=unwrap(await sb.auth.getSession()).session;if(!current||current.user.id!==row.user)throw Error('Session unavailable');
-  let response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'Content-Type':row.blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:row.blob,signal:AbortSignal.timeout?AbortSignal.timeout(60000):undefined});
-  if(response.status===401){const updated=unwrap(await sb.auth.refreshSession()).session;if(!updated||updated.user.id!==row.user)throw Error('Session unavailable');response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+updated.access_token,'Content-Type':row.blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:row.blob,signal:AbortSignal.timeout?AbortSignal.timeout(60000):undefined});}
+  let response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'Content-Type':blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:blob,signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(60000):undefined});
+  if(response.status===401){const updated=unwrap(await sb.auth.refreshSession()).session;if(!updated||updated.user.id!==row.user)throw Error('Session unavailable');response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+updated.access_token,'Content-Type':blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:blob,signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(60000):undefined});}
   let result;try{result=await response.json();}catch{throw Error('Network interrupted');}
   if(response.ok&&result.status==='ready'){await remove(row.id);return {status:'saved',kind:row.kind,id:result.id};}
   if([400,403,409,413].includes(response.status)){await remove(row.id);return {status:'rejected',kind:row.kind,error:result.error||'Memory rejected'};}
-  return {status:'queued',kind:row.kind};
- }catch{return {status:'queued',kind:row.kind};}
+  return queued();
+ }catch(e){report('upload',e);return queued();}
 }
 async function submit(kind,input){
  if(!guest||!openForCollection())throw Error('Collection closed');
  if((await pending()).length)throw Error('Retry your waiting memory first');
- let blob=kind==='photo'?await imageBlob(input):kind==='tape'?await audioBlob(input):new Blob([String(input).trim()],{type:'text/plain'});
- const row={id:crypto.randomUUID(),event:event.id,user:session.user.id,kind,blob,created:Date.now()};
+ let blob;try{blob=kind==='photo'?await imageBlob(input):kind==='tape'?await audioBlob(input):new Blob([String(input).trim()],{type:'text/plain'});}catch(e){report('prepare-'+kind,e);const error=Error('Memory preparation failed');error.code='prepare';throw error;}
+ const row={id:clientId(),event:event.id,user:session.user.id,kind,blob,created:Date.now(),durable:false};
  await save(row);return await send(row);
 }
-async function retry(){const rows=await pending();const results=[];for(const row of rows){const r=await send(row);results.push(r);if(r.status==='queued')break;}return results;}
+async function retry(){const rows=await pending();const results=[];for(const row of rows){inPage.set(row.id,row);const r=await send(row);results.push(r);if(r.status==='queued')break;}return results;}
 const draftKey=()=>event&&session?'memori-note-'+event.id+'-'+session.user.id:null;
 window.MemoriGuest={init,refresh,join,submit,retry,pending,openForCollection,quota,readDraft:()=>safeGet(draftKey()),writeDraft:v=>safeSet(draftKey(),v||null),lastEvent:()=>safeGet('memori-last-event')};
