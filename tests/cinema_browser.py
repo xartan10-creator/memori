@@ -17,15 +17,26 @@ with sync_playwright() as p:
   errors=[];net=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:net.append(r.url))
   page.route('https://fonts.googleapis.com/**',lambda r:r.abort())
   page.goto(base+'?demo=1&album=1&cinema=1')
-  page.wait_for_function("document.body.classList.contains('cinema-album') && CINE.table && CINE.tapeTexture && CINE.atlas && !$('albumBegin').disabled",timeout=20000)
+  page.wait_for_function("document.body.classList.contains('cinema-album') && CINE.table && CINE.tapeTexture && CINE.atlas && CINE.atlas.soft && !$('albumBegin').disabled",timeout=20000)
   assert page.evaluate("A.cover && A.scenes.some(s=>s.mode==='living') && A.scenes.some(s=>s.mode==='moment') && A.scenes.some(s=>s.kind==='mosaic')")
   assert page.evaluate("A.scenes.flatMap(s=>s.items||[]).filter(m=>m.type==='photo').every(m=>m.albumImage && m.albumImage.width>0)")
   assert not any('supabase.co' in url for url in net),net
   assert page.evaluate("""()=>{const c=$('albumCanvas'),a=CINE.atlas;return a.canvas.width*a.canvas.height<=6500000 && (c.width*c.height<800000 || innerWidth>=600)}""")
   assert page.evaluate("""()=>{const l=CINE.layout,photos=A.scenes.filter(s=>s.kind==='page'&&s.items?.[0]?.type==='photo');return photos.length===40&&photos.every(s=>s.items.length===1)&&l.groups.filter(q=>q.members[0].m.type==='photo').every(q=>{const o=q.members[0],cam=cineCamera(l,q.i,A.scenes[q.i].duration*.86),p=cineProject(o,cam,l.vw,l.vh),b=cineBounds([o]);return Math.abs(cam.x-o.x)*cam.z/l.vw<.08&&Math.abs(cam.y-o.y)*cam.z/l.vh<.12&&(b.r-b.l)*cam.z<l.vw*.90&&(b.b-b.t)*cam.z<l.vh*.90&&Math.max(p.w/l.vw,p.h/l.vh)>.45})}""")
+  # Blur is precomputed, bounded, and only engaged at a settled photograph.
+  assert page.evaluate("""()=>{const l=CINE.layout,a=CINE.atlas;return a.soft.width*a.soft.height<800000&&l.groups.every(q=>{const s=A.scenes[q.i],prior=l.byIndex.get(q.i-1)?.end||q.start,travel=cineTravel(q,prior,s.duration);return cineDepthAmount(l,q.i,0)===0&&cineDepthAmount(l,q.i,s.duration)===0&&(cinePhotoAt(l,q.i)?cineDepthAmount(l,q.i,travel+.55)>.99:cineDepthAmount(l,q.i,travel+.55)===0)})}""")
   page.screenshot(path=str(out/f'{width}-entry.png'))
   page.click('#albumBegin');page.wait_for_function("CINE.music?.name==='body'",timeout=15000)
   page.evaluate("pauseAlbum();$('albumControls').classList.add('faded')")
+  # Same camera, same time: the print must be pixel-sharp while the
+  # surrounding table becomes measurably softer, not globally blurred.
+  focus=page.evaluate("""()=>{const l=CINE.layout,q=l.groups.filter(q=>cinePhotoAt(l,q.i))[8],prior=l.byIndex.get(q.i-1)?.end||q.start;goAlbum(q.i);A.elapsed=cineTravel(q,prior,A.scenes[q.i].duration)+.65;drawAlbum();$('albumControls').classList.add('faded');return q.i;}""")
+  page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-depth-focus.png'))
+  depth=page.evaluate("""()=>{const c=$('albumCanvas'),g=c.getContext('2d'),w=c.width,h=c.height,l=CINE.layout,q=l.byIndex.get(A.index),p=cineProject(q.members[0],cineCamera(l,A.index,A.elapsed),w,h),soft=g.getImageData(0,0,w,h).data,old=cineDepthAmount;cineDepthAmount=()=>0;drawAlbum();const sharp=g.getImageData(0,0,w,h).data;let core=0,changed=0,n=0;for(let y=2;y<h-2;y+=3)for(let x=2;x<w-2;x+=3){const i=(y*w+x)*4,diff=Math.abs(soft[i]-sharp[i])+Math.abs(soft[i+1]-sharp[i+1])+Math.abs(soft[i+2]-sharp[i+2]);if(Math.abs(x-p.x)<p.w*.18&&Math.abs(y-p.y)<p.h*.18)core=Math.max(core,diff);if(Math.abs(x-p.x)>p.w*.71||Math.abs(y-p.y)>p.h*.71){if(diff>6)changed++;n++}}cineDepthAmount=old;return {core,changed:changed/n,softPixels:CINE.atlas.soft.width*CINE.atlas.soft.height};}""")
+  page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-depth-sharp.png'))
+  assert depth['core']<=3 and depth['changed']>.08,depth
+  print('Depth of field',width,depth,flush=True)
+  page.evaluate("drawAlbum()")
   for label,mode,t in [('opening','opening',2),('photo','photos',4.6),('travel','second',1.2),('living','living',4),('living-end','living',8.8),('letter','letter',5),('moment','moment',6),('overview','mosaic',2.9),('match','mosaic',5.3),('close','mosaic',6.4),('tiles','mosaic',8.7),('resolution','mosaic',10.5),('portrait','mosaic',12.8),('names','mosaic',16.8),('message','ending',5.7),('wordmark','ending',9.1)]:
    i=page.evaluate("(mode)=>mode==='second'?2:A.scenes.findIndex(s=>s.mode===mode||s.kind===mode)",mode)
    page.evaluate("([i,t])=>{goAlbum(i);A.elapsed=t;drawAlbum();$('albumControls').classList.add('faded')}",[i,t])

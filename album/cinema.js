@@ -268,6 +268,7 @@ function cineClearSprites(){
 }
 function cineReleaseAtlas(){
   if(CINE.atlas?.canvas){CINE.atlas.canvas.width=1;CINE.atlas.canvas.height=1;}
+  if(CINE.atlas?.soft){CINE.atlas.soft.width=1;CINE.atlas.soft.height=1;}
   CINE.atlas=null;
 }
 function cineSprite(o,detail,fixed=false){
@@ -324,6 +325,35 @@ function cineLight(g,w,h,alpha=1){
 // Build an opaque, resolution-bounded world image BEFORE playback. Each
 // frame only crops/scales that static surface, rather than painting 53
 // rotated cards, paper fibres, shadows, repeated wood and gradients again.
+// A small, prefiltered copy of the same tabletop supplies optical depth of
+// field. Do the Gaussian blur once at load/resize, never on an animation frame.
+// The separable filter works even on WebKit versions without canvas.filter.
+function cineSoftAtlas(source){
+  let c;
+  try{
+    const w=Math.max(1,Math.round(source.width/3)),h=Math.max(1,Math.round(source.height/3));
+    c=magicCanvas(w,h);const g=c.getContext('2d',{alpha:false});
+    if(!g)throw Error('Soft surface unavailable');
+    g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(source,0,0,w,h);
+    const im=g.getImageData(0,0,w,h),d=im.data,tmp=new Uint8ClampedArray(d.length);
+    for(let y=0;y<h;y++){
+      const row=y*w*4;
+      for(let x=0;x<w;x++){
+        const i=row+x*4,b=row+Math.max(0,x-1)*4,e=row+Math.min(w-1,x+1)*4;
+        for(let k=0;k<3;k++)tmp[i+k]=(d[b+k]+2*d[i+k]+d[e+k])/4;
+        tmp[i+3]=255;
+      }
+    }
+    for(let y=0;y<h;y++){
+      const row=y*w*4,b=Math.max(0,y-1)*w*4,e=Math.min(h-1,y+1)*w*4;
+      for(let x=0;x<w*4;x+=4){
+        for(let k=0;k<3;k++)d[row+x+k]=(tmp[b+x+k]+2*tmp[row+x+k]+tmp[e+x+k])/4;
+        d[row+x+3]=255;
+      }
+    }
+    g.putImageData(im,0,0);return c;
+  }catch(e){if(c){c.width=1;c.height=1;}return null;}
+}
 function cineBuildAtlas(l){
   if(CINE.atlas?.layout===l)return CINE.atlas;
   if(CINE.failedAtlas===l)return null;
@@ -357,7 +387,7 @@ function cineBuildAtlas(l){
     // A lightweight readback confirms the backing surface actually exists.
     // No readbacks occur during playback.
     g.getImageData(0,0,1,1);
-    CINE.atlas={layout:l,canvas:c,x:x0,y:y0,scale,w:c.width/scale,h:c.height/scale};
+    CINE.atlas={layout:l,canvas:c,soft:reducedAlbum()?null:cineSoftAtlas(c),x:x0,y:y0,scale,w:c.width/scale,h:c.height/scale};
     CINE.atlasBuilds++;return CINE.atlas;
   }catch(e){if(c){c.width=1;c.height=1;}CINE.failedAtlas=l;return null;}
   finally{cineClearSprites();}
@@ -387,6 +417,14 @@ function cineLift(g,l,o,cam,w,h,amount){
   g.save();g.globalAlpha*=amount;g.translate(p.x,p.y-3*amount);g.rotate(reducedAlbum()?0:p.rotation);
   g.drawImage(spr.canvas,-sw/2,-sh/2,sw,sh);g.restore();
 }
+// Unfocus before the camera begins travelling, then rack focus in only
+// as the new camera position settles. Leave notes, tapes and the finale crisp.
+function cineDepthAmount(l,index,t){
+  if(reducedAlbum()||!cinePhotoAt(l,index))return 0;
+  const q=l.byIndex.get(index),prior=l.byIndex.get(index-1)?.end||q.start,dur=A.scenes[index].duration;
+  const travel=cineTravel(q,prior,dur);
+  return cineP(t,travel-.12,travel+.48)*(1-cineP(t,dur-.55,dur));
+}
 function cineRenderTable(g,l,cam,w,h,index,t,alpha=1){
   if(alpha<.001)return;
   const a=cineBuildAtlas(l);
@@ -396,7 +434,14 @@ function cineRenderTable(g,l,cam,w,h,index,t,alpha=1){
   const k=Math.min(w,h)/1000*cam.z,b={x:w/2+(a.x-cam.x)*k,y:h/2+(a.y-cam.y)*k,w:a.w*k,h:a.h*k};
   g.save();g.globalAlpha*=alpha;g.imageSmoothingEnabled=true;g.imageSmoothingQuality='low';
   if(b.x>0||b.y>0||b.x+b.w<w||b.y+b.h<h){g.fillStyle='#30241f';g.fillRect(0,0,w,h);}
-  cineCropCanvas(g,a.canvas,b,w,h);
+  const depth=a.soft?cineDepthAmount(l,index,t):0;
+  // At full focus there is still only ONE background draw. The brief
+  // rack-focus transition blends the two cached textures; no live blur,
+  // image readback, or animation-time surface allocation.
+  if(depth<.999)cineCropCanvas(g,a.canvas,b,w,h);
+  if(depth>.001){
+    g.save();g.globalAlpha*=depth;cineCropCanvas(g,a.soft,b,w,h);g.restore();
+  }
   const q=l.byIndex.get(index),priorGroup=l.byIndex.get(index-1),prior=priorGroup?.end||q?.start;
   const photo=cinePhotoAt(l,index),previous=cinePhotoAt(l,index-1);
   if(previous&&!reducedAlbum())cineLift(g,l,previous,cam,w,h,1-cineP(t,0,.82));
