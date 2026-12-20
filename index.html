@@ -1004,10 +1004,18 @@ async function initManagerCinema(){
    CINE.liveCover=CINE.finale==='guest'?result.memories.find(m=>m.type==='photo'&&m.id===result.cinema?.finale_photo_id)?.data||null:['portrait','auto'].includes(CINE.finale)?result.cinema?.portrait_key||null:null;
    window.addEventListener('pagehide',()=>{for(const url of CINE.liveUrls)URL.revokeObjectURL(url)},{once:true});
    await prepareAlbum(result.memories,true,false);
-   if(A.production&&!$('albumBegin').disabled){
-    const renderNow=()=>{if(A.export||A.production.uploading||A.production.done)return;$('albumEntry').classList.add('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.remove('hidden');$('exportTitle').textContent='Prepare '+(aspect==='portrait'?'phone':'projector')+' MP4';$('exportHelp').textContent='Keep this tab open and visible until upload and verification finish.';$('exportPortrait').classList.add('hidden');$('exportLandscape').classList.add('hidden');$('exportCancel').textContent='Cancel / back';$('exportUploadRetry').onclick=uploadProduction;const retry=document.createElement('button');retry.id='renderRetry';retry.textContent='Retry generation';retry.onclick=()=>{if(!A.export&&!A.production.uploading&&!A.production.done&&!A.production.blob)exportAlbum(0,0,true);};if(!$('renderRetry'))$('exportCancel').before(retry);exportAlbum(0,0,true);};
-    $('albumBegin').textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumBegin').onclick=renderNow;
-    $('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload.';
+   if(A.production){
+    // Image loading can finish before the cinema's asynchronous atlas warm-up.
+    // Bind the production action even while Begin is temporarily disabled; the
+    // cinema alone controls readiness, including failure to load private media.
+    const renderNow=()=>{if($('albumBegin').disabled||A.export||A.production.uploading||A.production.done)return;$('albumEntry').classList.add('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.remove('hidden');$('exportTitle').textContent='Prepare '+(aspect==='portrait'?'phone':'projector')+' MP4';$('exportHelp').textContent='Keep this tab open and visible until upload and verification finish.';$('exportPortrait').classList.add('hidden');$('exportLandscape').classList.add('hidden');$('exportCancel').textContent='Cancel / back';$('exportUploadRetry').onclick=uploadProduction;const retry=document.createElement('button');retry.id='renderRetry';retry.textContent='Retry generation';retry.onclick=()=>{if(!A.export&&!A.production.uploading&&!A.production.done&&!A.production.blob)exportAlbum(0,0,true);};if(!$('renderRetry'))$('exportCancel').before(retry);exportAlbum(0,0,true);};
+    const begin=$('albumBegin');begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';begin.onclick=renderNow;
+    $('albumPreviewFlag').textContent='Private video preparation';
+    const showRenderReady=()=>{if(begin.disabled)return;begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload.';};
+    // The atlas can enable Begin after this function returns. Refresh its help
+    // only on readiness; never enable a failed or incomplete private collection.
+    const readiness=new MutationObserver(showRenderReady);readiness.observe(begin,{attributes:true,attributeFilter:['disabled']});showRenderReady();
+    window.addEventListener('pagehide',()=>readiness.disconnect(),{once:true});
     window.addEventListener('beforeunload',e=>{if(A.export||A.production.uploading){e.preventDefault();e.returnValue='';}});
    }
    if(!$('albumBegin').disabled&&params.get('presentation')==='1'){
