@@ -21,6 +21,27 @@ const localTime=v=>{if(!v)return '';const d=new Date(v);return new Date(d-d.getT
 const humanError=e=>e?.message||'The request could not be completed. Please try again.';
 const unwrap=({data,error})=>{if(error)throw error;return data;};
 const rpc=async(name,args)=>unwrap(await client.rpc(name,args));
+async function cinemaRequest(action,event,extra={},body){
+ const session=unwrap(await client.auth.getSession()).session;if(!session)throw Error('Sign in again.');
+ const res=await fetch(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+session.access_token,'x-memori-action':action,'x-memori-event':event,...extra},body});
+ let result;try{result=await res.json();}catch{throw Error('Cinema service unavailable. Retry.');}
+ if(!res.ok)throw Object.assign(Error(result.error||'Cinema request failed.'),{status:res.status,result});return result;
+}
+async function portraitJPEG(file){
+ const url=URL.createObjectURL(file),im=new Image();
+ try{await new Promise((ok,bad)=>{im.onload=ok;im.onerror=()=>bad(Error('Choose a compatible image.'));im.src=url;});
+ const canvas=document.createElement('canvas');let scale=Math.min(1,1440/Math.max(im.naturalWidth,im.naturalHeight)),quality=.88;
+ for(let i=0;i<12;i++){canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));const g=canvas.getContext('2d');g.fillStyle='white';g.fillRect(0,0,canvas.width,canvas.height);g.drawImage(im,0,0,canvas.width,canvas.height);const blob=await new Promise(ok=>canvas.toBlob(ok,'image/jpeg',quality));if(blob&&blob.size<=400000)return blob;if(quality>.57)quality-=.08;else{scale*=.84;quality=.76;}}
+ throw Error('Unable to compress portrait.');
+ }finally{URL.revokeObjectURL(url);}
+}
+async function videoLink(event,album,download=false){return (await cinemaRequest('url',event,{'x-memori-album':album,'x-memori-download':download?'1':'0'})).url;}
+async function viewVideo(event,album){
+ closeMemoryViewer();const dialog=document.createElement('dialog');viewer=dialog;dialog.innerHTML='<div class="stack"><div class="row between"><h2>Verified cinematic video</h2><button id="close-video">Close</button></div><p id="video-loading" class="muted">Opening private video…</p><video controls playsinline preload="metadata" class="verified-video" hidden></video><div class="row"><button id="video-full" disabled>Full screen</button><button id="video-download" disabled>Download MP4</button></div></div>';
+ document.body.append(dialog);const v=dialog.querySelector('video'),status=dialog.querySelector('#video-loading');dialog.onclose=()=>{v.pause();v.removeAttribute('src');v.load();dialog.remove();if(viewer===dialog)viewer=null;};dialog.querySelector('#close-video').onclick=()=>dialog.close();dialog.showModal();
+ try{v.src=await videoLink(event,album);if(!dialog.open)return;v.hidden=false;status.hidden=true;dialog.querySelector('#video-full').disabled=false;dialog.querySelector('#video-download').disabled=false;dialog.querySelector('#video-full').onclick=async()=>{try{if(v.requestFullscreen)await v.requestFullscreen();else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();}catch{status.hidden=false;status.textContent='Fullscreen unavailable on this browser.';}};dialog.querySelector('#video-download').onclick=async()=>{try{location.href=await videoLink(event,album,true);}catch(e){status.hidden=false;status.textContent=humanError(e);}};v.onerror=()=>{status.hidden=false;status.textContent='Playback interrupted. Close and reopen the video to retry.';};}
+ catch(e){if(dialog.open){status.hidden=false;status.textContent=humanError(e);}}
+}
 const PAGE=100;
 async function all(make){const rows=[];for(let off=0;;off+=PAGE){const part=unwrap(await make().range(off,off+PAGE-1));rows.push(...part);if(part.length<PAGE)return rows;}}
 let user=null,events=[],selected=cinemaMode?null:cinemaParams.get('event'),tab=cinemaParams.get('tab')==='reveal'?'reveal':'overview',refreshTimer=null,generation=0,busy=false,refreshBusy=false,detailData=null;
@@ -82,12 +103,12 @@ async function fetchDetail(full,token=generation){
  const e=events.find(x=>x.id===selected);if(!e)return;const id=e.id;
  const stats=await rpc('memori_manage_stats',{p_event:id});
  if(token!==generation||selected!==id||!user)return;
- if(!full&&detailData?.event.id===id){const changed=JSON.stringify(detailData.stats)!==JSON.stringify(stats);detailData.event=e;detailData.stats=stats;updateLive();if(changed&&tab==='memories')loadMemories(id);return;}
+ if(!full&&detailData?.event.id===id){const changed=JSON.stringify(detailData.stats)!==JSON.stringify(stats),videoChanged=detailData.stats.album_bytes!==stats.album_bytes||detailData.stats.reveal_ready!==stats.reveal_ready||detailData.event.status!==e.status;detailData.event=e;detailData.stats=stats;if(tab==='reveal'&&videoChanged){await fetchDetail(true,token);return;}updateLive();if(changed&&tab==='memories')loadMemories(id);return;}
  const [settings,organizers,albums,cinema]=await Promise.all([
   client.from('event_settings').select('*').eq('event_id',id).single().then(unwrap),
   admin?all(()=>client.from('organizers').select('id,email,created_at').eq('event_id',id).order('email')):Promise.resolve([]),
-  client.from('albums').select('id,kind,aspect,status,media_bytes').eq('event_id',id).order('kind').then(unwrap),
-  client.from('event_cinema_settings').select('finale_style,finale_photo_id').eq('event_id',id).maybeSingle().then(unwrap)
+  client.from('albums').select('id,kind,aspect,status,media_bytes,duration_seconds,verified_at').eq('event_id',id).order('kind').then(unwrap),
+  client.from('event_cinema_settings').select('finale_style,finale_photo_id,portrait_key').eq('event_id',id).maybeSingle().then(unwrap)
  ]);
  if(token!==generation||selected!==id||!user)return;
  detailData={event:e,stats,settings,organizers,albums,cinema};drawDetail();
@@ -103,6 +124,7 @@ function updateLive(){
  if($('last-sync'))$('last-sync').textContent='Updated '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
  if($('cinema-preview'))$('cinema-preview').disabled=!(s.photos+s.notes+s.tapes);
  if($('cinema-projector'))$('cinema-projector').disabled=!(s.photos+s.notes+s.tapes);
+ document.querySelectorAll('[data-generate]').forEach(b=>b.disabled=e.status!=='preparing'||!s.contributors||!!s.pending||!!s.failed);
  if($('reveal-state'))$('reveal-state').textContent=s.reveal_ready?'Both cinematic videos are verified and ready.':'Waiting for verified memories and both cinematic videos.';
  if($('reveal-now'))$('reveal-now').disabled=e.status!=='preparing'||!s.reveal_ready;
  if($('start-now'))$('start-now').disabled=e.status!=='upcoming';
@@ -175,11 +197,11 @@ async function viewMemory(m,id){
 function reveal(){
  const {event:e,stats:s,albums}=detailData;const locked=['revealed','archived'].includes(e.status);
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
- $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Video rendering and private album delivery are not connected yet.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Generate both verified videos before the manual or scheduled reveal.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
  const cinema=detailData.cinema||{finale_style:'auto',finale_photo_id:null};
  const freeze=locked||albums.some(a=>['rendering','ready'].includes(a.status));
  const panel=document.createElement('div');panel.className='panel stack';
- panel.innerHTML='<h2>Cinematic experience</h2><p class="muted">Privately watch the actual memories already verified for this event. The film automatically adapts to the collection and screen; a large collection is curated to stay under nine minutes.</p><div class="row"><button class="primary" id="cinema-preview">Private preview</button><button id="cinema-projector">Projector preview</button></div><form id="cinema-settings" class="stack"><label>Finale<select id="finale-style" '+(freeze?'disabled':'')+'>'+options([['auto','Automatic'],['guest','Chosen event photograph'],['signature','Names / initials'],['collage','Photo collage']],cinema.finale_style)+'</select></label><label id="finale-photo-label" hidden>Choose the finale photo<select id="finale-photo" disabled><option value="">Loading photographs…</option></select></label><div id="finale-thumbnail" hidden></div><button id="finale-save" '+(freeze?'disabled':'')+'>Save finale</button><small>Small collections use a collage or the chosen closing image instead of a low-resolution mosaic. A separate professional portrait upload is not connected yet.</small></form></div>';
+ panel.innerHTML='<h2>Cinematic experience</h2><p class="muted">Privately watch the actual memories already verified for this event. The film automatically adapts to the collection and screen; a large collection is curated to stay under nine minutes.</p><div class="row"><button class="primary" id="cinema-preview">Private preview</button><button id="cinema-projector">Projector preview</button></div><form id="cinema-settings" class="stack"><label>Finale<select id="finale-style" '+(freeze?'disabled':'')+'>'+options([['auto','Automatic'],['portrait','Professional portrait'],['guest','Chosen event photograph'],['signature','Names / initials'],['collage','Photo collage']],cinema.finale_style)+'</select></label><label id="finale-photo-label" hidden>Choose the finale photo<select id="finale-photo" disabled><option value="">Loading photographs…</option></select></label><div id="finale-thumbnail" hidden></div><button id="finale-save" '+(freeze?'disabled':'')+'>Save finale</button><small>Small collections use a collage or the chosen closing image instead of a low-resolution mosaic. Upload a professional portrait below, or choose a guest photograph, initials or a collage.</small></form><div class="stack"><label>Professional portrait<input id="portrait-file" type="file" accept="image/*" '+(freeze?'disabled':'')+'></label><div id="portrait-thumb" hidden></div><button id="portrait-upload" '+(freeze?'disabled':'')+'>Upload & use portrait</button></div>';
  $('pane').prepend(panel);
  const openCinema=projector=>{if(busy)return;location.href='../?cinemaEvent='+encodeURIComponent(e.id)+'&manager='+mode+(projector?'&presentation=1':'');};
  $('cinema-preview').onclick=()=>openCinema(false);
@@ -203,6 +225,18 @@ function reveal(){
    if(photo.isConnected)save.disabled=freeze||(style.value==='guest'&&!photo.value);
  }
  style.onchange=syncFinale;photo.onchange=()=>{save.disabled=freeze||!photo.value;previewPhoto();};syncFinale();
+ const portrait=$('portrait-thumb'),portraitInput=$('portrait-file');
+ if(cinema.portrait_key){client.storage.from('memori-media').download(cinema.portrait_key).then(unwrap).then(blob=>{if(!portrait.isConnected)return;const img=document.createElement('img'),url=URL.createObjectURL(blob);img.className='memory-photo';img.style.maxHeight='180px';img.alt='Uploaded professional portrait';img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;portrait.hidden=false;portrait.append(img);}).catch(()=>{});}
+ $('portrait-upload').onclick=async()=>{const f=portraitInput.files?.[0];if(!f){msg('Choose a portrait first.',true);return;}if(!confirm('Use this photograph for the mosaic finale?'))return;await mutate(async()=>{const b=await portraitJPEG(f);await cinemaRequest('portrait',e.id,{'Content-Type':'image/jpeg'},b);},'Portrait verified and selected.');};
+ const videos=document.createElement('div');videos.className='panel stack';
+ const readyCount=albums.filter(a=>a.status==='ready').length;
+ const allowRender=e.status==='preparing'&&s.contributors>0&&!s.pending&&!s.failed;
+ videos.innerHTML='<h2>Prepare & deliver</h2><p class="muted">Create each MP4 once on a desktop computer. Keep the tab visible during generation and upload. The phone and projector videos must both be verified before guests can see the album.</p><small>'+readyCount+' / 2 videos verified'+(e.status==='collecting'?' · Close collection below when you are ready.':'')+'</small>'+[['portrait','Phone video'],['landscape','Projector video']].map(([aspect,label])=>{const a=albums.find(a=>a.aspect===aspect);return '<div class="row between line"><div><strong>'+label+'</strong><p class="muted">'+esc(a?.status||'Not generated')+(a?.status==='ready'?' · '+bytes(a.media_bytes):'')+'</p></div><div class="row">'+(a?.status==='ready'?'<button data-watch="'+esc(a.id)+'">Watch</button><button data-download="'+esc(a.id)+'">Download</button>':'<button data-generate="'+aspect+'" '+(!allowRender?'disabled':'')+'>'+ (a?.status==='rendering'?'Resume / verify':'Generate MP4')+'</button>')+'</div></div>';}).join('')+'<small>Free-tier target: under 45 MB per video. Longer films use a lower bitrate to stay within the storage limit.</small>'+(s.guests&&albums.some(a=>a.status==='ready'&&a.aspect==='portrait')?'<small>Estimated phone-video traffic if each registered guest downloads once: '+bytes(s.guests*Number(albums.find(a=>a.status==='ready'&&a.aspect==='portrait')?.media_bytes||0))+'. Check Supabase free-tier transfer usage for large events.</small>':'');
+ panel.after(videos);
+ videos.querySelectorAll('[data-generate]').forEach(b=>b.onclick=()=>{if(busy||!confirm('Generate and save this video? Keep this desktop tab open and visible. The memory collection and finale will be locked while preparing.'))return;location.href='../?cinemaEvent='+encodeURIComponent(e.id)+'&manager='+mode+'&render='+b.dataset.generate;});
+ videos.querySelectorAll('[data-watch]').forEach(b=>b.onclick=()=>viewVideo(e.id,b.dataset.watch));
+ videos.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{try{location.href=await videoLink(e.id,b.dataset.download,true);}catch(err){msg(humanError(err),true);}});
+ const verifiedProjector=albums.find(a=>a.aspect==='landscape'&&a.status==='ready');if(verifiedProjector)$('cinema-projector').onclick=()=>viewVideo(e.id,verifiedProjector.id);
  $('cinema-settings').onsubmit=ev=>{ev.preventDefault();mutate(()=>rpc('memori_set_cinema_finale',{p_event:e.id,p_style:style.value,p_photo:style.value==='guest'?photo.value:null}),'Finale saved.');};
  $('schedule').onsubmit=ev=>{ev.preventDefault();const c=$('close').value,r=$('when').value;if(c&&r&&new Date(c)>new Date(r)){msg('Collection must close before or at reveal.',true);return;}mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:c?new Date(c).toISOString():null,p_reveal:r?new Date(r).toISOString():null}),'Schedule saved.');};
  $('clear-schedule').onclick=()=>{if(confirm('Clear both scheduled times?'))mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:null,p_reveal:null}),'Schedule cleared.')};
@@ -247,12 +281,15 @@ if(cinemaMode){
    const [event,settings,cinema,rows]=await Promise.all([
      client.from('events').select('id,title,event_date,status').eq('id',id).single().then(unwrap),
      client.from('event_settings').select('appearance').eq('event_id',id).single().then(unwrap),
-     client.from('event_cinema_settings').select('finale_style,finale_photo_id').eq('event_id',id).maybeSingle().then(unwrap),
+     client.from('event_cinema_settings').select('finale_style,finale_photo_id,portrait_key').eq('event_id',id).maybeSingle().then(unwrap),
      all(()=>client.from('contributions').select('id,kind,media_key,note_payload,duration_seconds,guest_id,guests(display_name),created_at').eq('event_id',id).eq('status','ready').order('created_at').order('id'))
    ]);
    const memories=rows.map(m=>({id:m.id,type:m.kind,data:m.kind==='note'?m.note_payload?.text||'':m.media_key,guest:m.guests?.display_name||'Guest',guestId:m.guest_id,duration:m.duration_seconds}));
    return {event,settings,cinema,memories};
   },
-  async media(key){return unwrap(await client.storage.from('memori-media').download(key));}
+  async media(key){return unwrap(await client.storage.from('memori-media').download(key));},
+  begin:(id,aspect)=>cinemaRequest('begin',id,{'x-memori-aspect':aspect}),
+  verify:(id,album,duration=0)=>cinemaRequest('verify',id,{'x-memori-album':album,'x-memori-duration':String(duration||0)}),
+  async upload(key,blob){const r=await client.storage.from('memori-albums').upload(key,blob,{contentType:'video/mp4',cacheControl:'0',upsert:false});if(r.error)throw r.error;return r.data;}
  };
 }else authenticate();

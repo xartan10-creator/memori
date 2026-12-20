@@ -113,6 +113,17 @@ async function join(name){
  await getGuest();await rememberGuest();return guest;
 }
 function openForCollection(){const close=event?.collection_closes_at||event?.scheduled_reveal_at;return event?.status==='collecting'&&(!close||Date.parse(close)>Date.now());}
+function albumOpen(){return event?.status==='revealed'&&Date.parse(event.guest_access_until)>Date.now();}
+async function albums(){
+ if(!guest||!albumOpen())return [];
+ return unwrap(await sb.from('albums').select('id,aspect,media_bytes,duration_seconds').eq('event_id',event.id).eq('status','ready').order('aspect'));
+}
+async function albumUrl(id,download=false){
+ if(!guest||!albumOpen()||!uuid.test(id))throw Error('Album unavailable.');
+ const sessionNow=unwrap(await sb.auth.getSession()).session;if(!sessionNow||sessionNow.user.id!==session.user.id)throw Error('Session unavailable.');
+ const response=await fetch(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+sessionNow.access_token,'x-memori-action':'url','x-memori-event':event.id,'x-memori-album':id,'x-memori-download':download?'1':'0'}});
+ const data=await response.json();if(!response.ok||!data.url)throw Error('Video unavailable.');return data.url;
+}
 async function imageBlob(input){
  const isCanvas=input instanceof HTMLCanvasElement;
  let source=input instanceof Blob?URL.createObjectURL(input):input;let im=isCanvas?input:new Image();
@@ -193,4 +204,4 @@ async function retryPhotoCleanup(){
  cleaning=true;try{for(const id of cleanupIds().slice(0,2)){try{await removePhoto(id)}catch{}}}finally{cleaning=false;}
 }
 const draftKey=()=>event&&session?'memori-note-'+event.id+'-'+session.user.id:null;
-window.MemoriGuest={init,refresh,join,submit,retry,pending,openForCollection,quota,photos,photoBlob,removePhoto,retryPhotoCleanup,readDraft:()=>safeGet(draftKey()),writeDraft:v=>safeSet(draftKey(),v||null),lastEvent:()=>safeGet(LAST_EVENT)||tabGet(LAST_EVENT),restoreLastEvent:()=>readState(LAST_EVENT),sessionDurable:()=>authDurable};
+window.MemoriGuest={init,refresh,join,albumOpen,albums,albumUrl,submit,retry,pending,openForCollection,quota,photos,photoBlob,removePhoto,retryPhotoCleanup,readDraft:()=>safeGet(draftKey()),writeDraft:v=>safeSet(draftKey(),v||null),lastEvent:()=>safeGet(LAST_EVENT)||tabGet(LAST_EVENT),restoreLastEvent:()=>readState(LAST_EVENT),sessionDurable:()=>authDurable};
