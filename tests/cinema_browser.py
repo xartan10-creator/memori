@@ -68,7 +68,7 @@ with sync_playwright() as p:
   print('Clear mosaic',sharp,flush=True)
 
   assert page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);return l.groups.slice(1).every((q,i)=>{const p=l.groups[i];const a=cineCamera(l,p.i,A.scenes[p.i].duration),b=cineCamera(l,q.i,0);return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.000001;})}""")
-  assert page.evaluate("""()=>{const source=cineSamples(),scenes=makeCinemaScenes(source),used=scenes.filter(s=>s.kind!=='mosaic').flatMap(s=>s.items||[]);return source.every(m=>used.filter(a=>a===m).length===1)&&makeCinemaScenes([]).some(s=>s.kind==='empty')&&makeCinemaScenes([{type:'photo',data:'x'}]).some(s=>s.mode==='keepsake')}""")
+  assert page.evaluate("""()=>{const source=cineSamples(),scenes=makeCinemaScenes(source),used=scenes.filter(s=>s.kind!=='mosaic').flatMap(s=>s.items||[]);return source.every(m=>used.filter(a=>a===m).length===1)&&makeCinemaScenes([]).some(s=>s.kind==='empty')&&makeCinemaScenes([{type:'photo',data:'x'}]).some(s=>s.style==='collage')}""")
   page.evaluate("goAlbum(A.scenes.findIndex(s=>s.mode==='living'));resumeAlbum()")
   page.wait_for_function("A.voiceSource && A.scenes[A.index].items[0].albumAudio && CINE.music?.name==='body'",timeout=15000)
   page.wait_for_timeout(350);page.evaluate("pauseAlbum();goAlbum(A.scenes.findIndex(s=>s.kind==='mosaic'));A.elapsed=10;resumeAlbum()")

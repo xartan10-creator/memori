@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#161616">
+<title>Memori — Cinema Preview</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#161616;color:#f2eadd;--gold:#dfc198;--muted:#b7afa4}*{box-sizing:border-box}body{margin:0;min-height:100dvh}main{max-width:1040px;margin:auto;padding:32px 24px 48px}header{display:flex;justify-content:space-between;align-items:center;padding-bottom:30px;border-bottom:1px solid #ffffff19}.brand{font:44px/1 Georgia,serif;letter-spacing:-3px;color:#f1e8d8}.caption{color:var(--muted);font-size:13px}section{display:grid;grid-template-columns:1fr 1fr;gap:38px;padding-top:35px;align-items:center}.picture{position:relative;border-radius:6px;overflow:hidden;aspect-ratio:4/5;background:#221e1b}.picture img{width:100%;height:100%;object-fit:cover;display:block}.picture:after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 100px #0008;background:linear-gradient(transparent 60%,#0008)}.picture p{position:absolute;z-index:1;bottom:14px;margin:0;width:100%;text-align:center;font:italic 24px Georgia,serif;color:#fff5e5}.kicker{color:var(--gold);font-size:11px;letter-spacing:2px;text-transform:uppercase}h1{font:44px/1.08 Georgia,serif;letter-spacing:-1.7px;margin:13px 0 12px}p{line-height:1.6}fieldset{padding:0;border:0;margin:24px 0 0;min-width:0}legend,label[for=finale]{font-size:14px;font-weight:600;display:block;margin-bottom:10px}.choices{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.choices input{position:absolute;opacity:0;width:1px;height:1px}.choices label{display:flex;align-items:center;justify-content:center;background:#252423;border:1px solid #ffffff12;border-radius:8px;min-height:48px;cursor:pointer;font-size:16px}.choices input:checked+label{color:#1f1a15;background:var(--gold);border-color:var(--gold);font-weight:650}.choices input:focus-visible+label,select:focus-visible,a:focus-visible{outline:2px solid #fff;outline-offset:3px}select{width:100%;padding:14px 12px;background:#252423;border:1px solid #ffffff19;border-radius:8px;font:inherit;color:inherit}.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;border-top:1px solid #ffffff19;border-bottom:1px solid #ffffff19;padding:16px 0;margin:22px 0}.stats strong{display:block;font:26px Georgia,serif;color:var(--gold);margin-bottom:5px}.stats span{font-size:12px;color:var(--muted)}.actions{display:grid;gap:9px}.actions a{display:block;text-align:center;text-decoration:none;color:#201913;background:var(--gold);border-radius:8px;font-weight:650;padding:15px 8px}.actions a:last-child{color:var(--gold);background:none;border:1px solid #ffffff28}.small{font-size:12px;color:var(--muted);margin:16px 0 0} @media(max-width:680px){main{padding:22px 20px 30px}header{padding-bottom:20px}.brand{font-size:36px}section{display:flex;flex-direction:column-reverse;gap:24px;padding-top:23px;align-items:stretch}.picture{aspect-ratio:16/10}h1{font-size:38px}.caption{font-size:11px}}@media(prefers-reduced-motion:no-preference){.choices label,.actions a{transition:background .16s,color .16s}}
+</style>
+</head>
+<body><main><header><div class="brand">memori.</div><span class="caption">Cinema · sample preview</span></header>
+<section>
+<div class="picture"><img src="cinema-portrait.jpg" alt="Sample wedding portrait"><p>Arben &amp; Elira</p></div>
+<div>
+<div class="kicker">Every moment, together</div><h1>One evening.<br>Countless memories.</h1><p class="caption">Explore how the cinematic reveal adapts to different collections.</p>
+<fieldset><legend>Photographs in this event</legend><div class="choices">
+<input type="radio" name="photos" id="n10" value="10"><label for="n10">10</label>
+<input type="radio" name="photos" id="n30" value="30"><label for="n30">30</label>
+<input type="radio" name="photos" id="n40" value="40" checked><label for="n40">40</label>
+<input type="radio" name="photos" id="n1000" value="1000"><label for="n1000">1,000</label>
+</div></fieldset>
+<fieldset><label for="finale">Ending</label><select id="finale"><option value="auto">Automatic (recommended)</option><option value="portrait">Portrait — sample chosen cover</option><option value="guest">Guest photograph</option><option value="signature">Couple’s initials</option><option value="collage">Photographs only — no cover</option></select></fieldset>
+<div class="stats" aria-live="polite"><div><strong id="featured">40</strong><span>Individual photo close-ups</span></div><div><strong id="duration">9 min max</strong><span>Estimated film length</span></div></div>
+<p class="caption" id="description"></p>
+<div class="actions"><a id="full" href="../?demo=1&album=1&cinema=1&v=9&photos=40&finale=auto">Watch full reveal</a><a id="ending" href="../?demo=1&album=1&cinema=1&v=9&photos=40&finale=auto&finaleOnly=1">Preview ending · 28 seconds</a></div>
+<p class="small">Fictional sample memories. The 1,000-photo simulation reuses 40 sample images. These settings demonstrate the proposed organizer and admin choices; they do not change a live event.</p>
+</div></section></main>
+<script>
+const duration={10:'1m 53s',30:'4m 18s',40:'5m 30s',1000:'7m 25s'};
+function update(){const n=Number(document.querySelector('input[name=photos]:checked').value),style=document.getElementById('finale').value;document.getElementById('featured').textContent=Math.min(n,64);document.getElementById('duration').textContent=duration[n];
+const ending=n<30?(style==='auto'||style==='collage'?'A composed photo collage, without repeating photographs.':'A composed photo collage, followed by the chosen cover.'):style==='collage'?'All photographs form a closing collage.':style==='signature'?'The photographs form a champagne-gold monogram.':style==='guest'?'The photographs come together as a guest image.':'The photographs come together as a chosen portrait.';
+document.getElementById('description').textContent=ending+(n>64?' Featured memories are selected across the event to keep the reveal short.':'');
+const url='../?'+new URLSearchParams({demo:'1',album:'1',cinema:'1',v:'9',photos:n,finale:style});document.getElementById('full').href=url;document.getElementById('ending').href=url+'&finaleOnly=1'}
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('change',update));update();
+</script>
+</body></html>

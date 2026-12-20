@@ -2,7 +2,7 @@
  * Sample-only direction: persistent world, continuously moving camera,
  * color-matched photo mosaic, and synchronized original instrumental demo cues.
  * No changes to the live-event backend, no third-party services. */
-const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1,tapeTexture:null,tapePending:false,tableDone:false,tapeDone:false,atlas:null,atlasBuild:-1,atlasBuilds:0,light:null,backdrop:null,lastDraw:0,lastControls:0,frameCost:0,frameGap:0,focusWarm:'',failedAtlas:null};
+const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1,tapeTexture:null,tapePending:false,tableDone:false,tapeDone:false,atlas:null,atlasBuild:-1,atlasBuilds:0,light:null,backdrop:null,lastDraw:0,lastControls:0,frameCost:0,frameGap:0,focusWarm:'',failedAtlas:null,collage:null,plan:null,finale:'auto'};
 const cineClamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const cineEase=x=>{x=cineClamp(x);return x*x*x*(x*(x*6-15)+10)};
 const cineMix=(a,b,t)=>a+(b-a)*t;
@@ -15,10 +15,45 @@ const CINE_LEX={
  tr:{ending:['Her an.','Her ses.','Her anı.','Sizin sayenizde mümkün oldu.'],moment:'Bir an, birçok bakış',sample:'Örnek anılar — etkinliğinizden değil'}
 };
 const cineWords=()=>CINE_LEX[$('lang').value]||CINE_LEX.en;
+// Bounded reveal planner. A film is a curated presentation, not a dump of
+// every contribution. Keep the complete photo set for the closing composition.
+const CINE_MAX_REVEAL=540,CINE_MAX_HEROES=64;
+function cineEvenPick(list,n){
+  if(n>=list.length)return list.slice();
+  if(n<=0)return [];
+  return Array.from({length:n},(_,i)=>list[Math.min(list.length-1,Math.floor((i+.5)*list.length/n))]);
+}
+function cineNoteSeconds(m){return Math.max(7.5,Math.ceil(String(m.data).trim().split(/\s+/).length/2.4)+3.5);}
+function cineTapeSeconds(m){return Math.max(4,Math.min(60,Number(m.duration)||60))+3.5;}
+function cinePlan(memories){
+  const photos=memories.filter(m=>m.type==='photo'),notes=memories.filter(m=>m.type==='note'),tapes=memories.filter(m=>m.type==='tape');
+  const hero=cineEvenPick(photos,CINE_MAX_HEROES),fixed=5.5+18+10,available=CINE_MAX_REVEAL-fixed-hero.length*4.8;
+  const sum=notes.reduce((a,m)=>a+cineNoteSeconds(m),0)+tapes.reduce((a,m)=>a+cineTapeSeconds(m),0);
+  let keepNotes=notes,keepTapes=tapes;
+  if(sum>available){
+    // Share the remaining budget between handwritten and recorded memories.
+    // Even sampling spans the event and keeps complete messages where they fit.
+    const allocate=(list,budget,cost)=>{
+      const count=Math.min(list.length,Math.floor(budget/Math.max(1,list.reduce((a,m)=>a+cost(m),0)/Math.max(1,list.length))));
+      const selected=[];let used=0;
+      for(const m of cineEvenPick(list,count))if(used+cost(m)<=budget){selected.push(m);used+=cost(m);}
+      return [selected,used];
+    };
+    let used=0;[keepTapes,used]=allocate(tapes,notes.length?available*.55:available,cineTapeSeconds);
+    [keepNotes]=allocate(notes,available-used,cineNoteSeconds);
+  }
+  const include=new Set([...hero,...keepNotes,...keepTapes]);
+  return {photos,hero,notes:keepNotes,tapes:keepTapes,memories:memories.filter(m=>include.has(m)),curated:hero.length<photos.length||keepNotes.length<notes.length||keepTapes.length<tapes.length};
+}
+function cineFinaleStyle(count,choice=CINE.finale){
+  const selected=['portrait','guest','signature','collage'].includes(choice)?choice:'auto';
+  if(count<30)return {kind:'collage',cover:selected==='auto'||selected==='collage'?null:selected};
+  return {kind:selected==='auto'?'portrait':selected,cover:null};
+}
 function makeCinemaScenes(memories){
-  const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map();
+  const plan=cinePlan(memories);CINE.plan=plan;const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map();
   const photoShot=(m,mode='photos')=>out.push({kind:'page',mode,items:[m],duration:4.8});
-  memories.forEach((m,i)=>{
+  plan.memories.forEach((m,i)=>{
     if(!['photo','note','tape'].includes(m.type))return;
     if(m.type==='photo'&&m.momentKey){if(!moments.has(m.momentKey))moments.set(m.momentKey,[]);moments.get(m.momentKey).push(m);return;}
     const key=m.guestId||m.guest_id||Symbol(i);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(m);
@@ -28,14 +63,14 @@ function makeCinemaScenes(memories){
     for(const tape of tapes){
       const items=[tape];
       if(notes.length&&String(notes[0].data).length<=96&&(Number(tape.duration)||60)>=6)items.push(notes.shift());
-      out.push({kind:'tape',mode:items.length>1||photos.length?'living':'voice',items,duration:Math.max(4,Number(tape.duration)||60)+3.5});
+      out.push({kind:'tape',mode:items.length>1||photos.length?'living':'voice',items,duration:cineTapeSeconds(tape),budget:cineTapeSeconds(tape)});
     }
     for(const photo of photos)photoShot(photo);
-    for(const note of notes)out.push({kind:'page',mode:'letter',items:[note],duration:Math.max(7.5,Math.ceil(String(note.data).trim().split(/\s+/).length/2.4)+3.5)});
+    for(const note of notes)out.push({kind:'page',mode:'letter',items:[note],duration:cineNoteSeconds(note)});
   }
   for(const list of moments.values())for(const photo of list)photoShot(photo,list.length>1?'moment':'photos');
-  const photos=memories.filter(m=>m.type==='photo');
-  if(out.length>1)out.push({kind:'mosaic',mode:photos.length>=8?'mosaic':'keepsake',items:photos,duration:18});
+  const photos=plan.photos,style=cineFinaleStyle(photos.length);
+  if(out.length>1)out.push({kind:'mosaic',mode:style.kind==='collage'?'collage':'mosaic',style:style.kind,coverStyle:style.cover,items:photos,duration:18});
   else out.push({kind:'empty',duration:4});
   out.push({kind:'ending',duration:10});
   return out;
@@ -488,13 +523,15 @@ function cineMosaic(photos,target){
     if(N<unique.length){result.reason='too_many';CINE.mosaic=result;return result;}
     const thumb=magicCanvas(12,12),tg=thumb.getContext('2d',{willReadFrequently:true}),sm=magicCanvas(cols,rows),sg=sm.getContext('2d',{willReadFrequently:true});
     sg.drawImage(target,0,0,cols,rows);const rgb=sg.getImageData(0,0,cols,rows).data;
-    const tiles=unique.map(m=>{
+    const shared=new Map(),tiles=unique.map(m=>{
+      const cached=shared.get(m.albumImage);
+      if(cached)return {m,...cached,used:0};
       cineCrop(tg,m.albumImage,0,0,12,12);const d=tg.getImageData(0,0,12,12).data,avg=[0,0,0];
       for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)avg[j]+=d[i+j]/144;
-      const tileImage=magicCanvas(cell,cell);cineCrop(tileImage.getContext('2d'),m.albumImage,0,0,cell,cell);
+      let tileImage=null;if(unique.length<=100){tileImage=magicCanvas(cell,cell);cineCrop(tileImage.getContext('2d'),m.albumImage,0,0,cell,cell);}
       let medium=null,large=null;
       if(unique.length<=64){medium=magicCanvas(128,128);cineCrop(medium.getContext('2d'),m.albumImage,0,0,128,128);large=magicCanvas(320,320);cineCrop(large.getContext('2d'),m.albumImage,0,0,320,320);}
-      return {m,avg,used:0,image:tileImage,medium,large};
+      const source={avg,image:tileImage,medium,large};shared.set(m.albumImage,source);return {m,...source,used:0};
     });
     const distance=(i,t)=>{const j=i*4;return (rgb[j]-t.avg[0])**2+(rgb[j+1]-t.avg[1])**2+(rgb[j+2]-t.avg[2])**2};
     const picked=new Int32Array(N);picked.fill(-1);const reserved=new Map();
@@ -508,22 +545,73 @@ function cineMosaic(photos,target){
         if(d<score){score=d;best=k;}
       }picked[i]=best;tiles[best].used++;}
       const tile=tiles[best];error+=distance(i,tile);
-      g.drawImage(tile.image,x*cell,y*cell);
+      if(tile.image)g.drawImage(tile.image,x*cell,y*cell);else cineCrop(g,tile.m.albumImage,x*cell,y*cell,cell,cell);
       // Tint only the derived mosaic cell, never the original contribution.
       g.fillStyle='rgba('+rgb[j]+','+rgb[j+1]+','+rgb[j+2]+',0.38)';g.fillRect(x*cell,y*cell,cell,cell);
     }
     const rms=Math.sqrt(error/(3*N));
     // Conservative fallback for extremely mismatched source palettes.
-    if(rms>103){result.reason='color_match';result.rms=rms;CINE.mosaic=result;return result;}
+    if(rms>103&&!target.cineSignature){result.reason='color_match';result.rms=rms;CINE.mosaic=result;return result;}
     // Introduce exact spatial detail from the reference, rather than just pixel-averaged colors.
     g.save();g.globalAlpha=.17;g.imageSmoothingQuality='high';g.drawImage(target,0,0,c.width,c.height);g.restore();
     // A sharp photographic finish: the mosaic remains a fine texture over the high-resolution portrait.
     const detail=magicCanvas(c.width,c.height),dg=detail.getContext('2d');
     dg.imageSmoothingQuality='high';dg.drawImage(target,0,0,detail.width,detail.height);
-    dg.globalAlpha=.12;dg.drawImage(c,0,0);dg.globalAlpha=1;
+    dg.globalAlpha=target.cineSignature?.45:.12;dg.drawImage(c,0,0);dg.globalAlpha=1;
     Object.assign(result,{ok:true,reason:null,rms,canvas:c,detail,cols,rows,reserved,tiles,picked,rgb,unique:reserved.size});
   }catch(e){result.reason='asset';}
   CINE.mosaic=result;return result;
+}
+function cineSignatureTarget(name){
+  const c=magicCanvas(1200,1600),g=c.getContext('2d'),parts=String(name||'Memori').split(/\s*(?:&|\+|\band\b)\s*/i).filter(Boolean);
+  const a=(parts[0]?.trim().match(/\p{L}/u)?.[0]||'M').toUpperCase(),b=(parts[1]?.trim().match(/\p{L}/u)?.[0]||'').toUpperCase();
+  const bg=g.createRadialGradient(600,700,45,600,780,1000);bg.addColorStop(0,'#25201b');bg.addColorStop(1,'#070707');g.fillStyle=bg;g.fillRect(0,0,1200,1600);
+  const gold=g.createLinearGradient(150,300,1000,1200);gold.addColorStop(0,'#f8e7c4');gold.addColorStop(.45,'#dec095');gold.addColorStop(1,'#be9764');
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle=gold;g.font='italic 570px Georgia, serif';
+  if(b){g.fillText(a,430,605,670);g.fillText(b,752,975,670);g.font='italic 160px Georgia, serif';g.fillText('&',600,790);}
+  else g.fillText(a,600,800,1000);
+  c.cineSignature=true;return c;
+}
+function cineCollage(scene){
+  if(CINE.collage?.epoch===A.epoch&&CINE.collage.scene===scene)return CINE.collage;
+  const photos=scene.items.filter(m=>m.albumImage),n=photos.length;
+  if(!n)return null;
+  const c=magicCanvas(1200,1500),g=c.getContext('2d',{alpha:false}),cells=new Map();
+  g.fillStyle='#141313';g.fillRect(0,0,c.width,c.height);
+  // Small events receive a composed editorial contact sheet; large events a
+  // bounded gallery wall. Every visible contribution appears exactly once.
+  const cols=Math.max(1,Math.ceil(Math.sqrt(n*.80))),rows=Math.ceil(n/cols),margin=n>100?8:26,gap=n>100?2:n>40?5:14;
+  let i=0;
+  for(let r=0;r<rows;r++){
+    const count=Math.ceil((n-i)/(rows-r)),cy=margin+r*(c.height-2*margin+gap)/rows,hh=(c.height-2*margin-gap*(rows-1))/rows;
+    const weights=Array.from({length:count},(_,j)=>n<=30?.88+cineRand(r*91+j+14)*.37:1),sum=weights.reduce((a,b)=>a+b,0);
+    let x=margin;
+    for(let j=0;j<count;j++,i++){
+      const m=photos[i],ww=(c.width-2*margin-gap*(count-1))*weights[j]/sum,border=n>100?0:Math.max(2,Math.min(7,ww*.022));
+      if(border){g.fillStyle='#e5d9c6';g.fillRect(x,cy,ww,hh);}
+      cineCrop(g,m.albumImage,x+border,cy+border,ww-2*border,hh-2*border);
+      cells.set(m,{x:x/c.width,y:cy/c.height,w:ww/c.width,h:hh/c.height});x+=ww+gap;
+    }
+  }
+  return CINE.collage={epoch:A.epoch,scene,canvas:c,cells,count:n};
+}
+function cineCollageFrame(g,l,scene,w,h,t){
+  const c=cineCollage(scene),last=l.groups.at(-1)?.end||l.overview;
+  if(!c){cineRenderTable(g,l,cineInter(last,l.overview,cineP(t,0,5)),w,h,A.index,t);g.save();g.globalAlpha*=cineP(t,11.4,13);cineNames(g,w,h,.89);g.restore();return;}
+  const dissolve=cineP(t,3.8,5.6);
+  if(dissolve<1)cineRenderTable(g,l,cineInter(last,l.overview,cineP(t,0,4.7)),w,h,A.index,t);
+  if(dissolve>.001){
+    g.save();g.globalAlpha*=dissolve;cineBackground(g,w,h);
+    const r=c.canvas.width/c.canvas.height,scale=cineMix(1.17,1,cineP(t,4.1,11.4));
+    const fh=Math.min(h*.70,w*.91/r)*scale,fw=fh*r,base={x:(w-fw)/2,y:h*.44-fh/2,w:fw,h:fh};
+    cineCropCanvas(g,c.canvas,base,w,h);
+    // For a small photo collection an explicitly chosen portrait or
+    // signature follows the one-copy collage instead of inventing tiles.
+    if(scene.coverStyle&&A.cover){
+      const p=cineP(t,11.4,13.4);if(p>.001){g.save();g.globalAlpha*=p;cineBackground(g,w,h);const im=A.cover,rr=(im.width||im.naturalWidth)/(im.height||im.naturalHeight),ih=Math.min(h*.70,w*.91/rr),iw=ih*rr;g.drawImage(im,(w-iw)/2,h*.44-ih/2,iw,ih);g.restore();}
+    }
+    g.globalAlpha*=cineP(t,13.8,15.3);cineNames(g,w,h,.86);g.restore();
+  }
 }
 function cineMosaicBox(m,w,h,t){
   const r=m.canvas.width/m.canvas.height,named=cineP(t,14.3,15.5),fh=Math.min(h*(.86-.14*named),w*.92/r),fw=fh*r;
@@ -580,12 +668,9 @@ function cineDrawCloseTiles(g,m,b,w,h,t,alpha=1){
   g.restore();
 }
 function cineMosaicFrame(g,l,scene,w,h,t){
+  if(scene.style==='collage'){cineCollageFrame(g,l,scene,w,h,t);return;}
   const m=cineMosaic(scene.items,A.cover),last=l.groups.at(-1)?.end||l.overview;
-  if(!m.ok){
-    const cam=cineInter(last,l.overview,cineP(t,0,4.35));
-    cineRenderTable(g,l,cam,w,h,A.index,t);
-    g.save();g.globalAlpha*=cineP(t,14.3,15.5);cineNames(g,w,h,.90);g.restore();return;
-  }
+  if(!m.ok){cineCollageFrame(g,l,scene,w,h,t);return;}
   const anchor=cineRevealAnchor(l,m),optical=reducedAlbum()?1:cineP(t,4.52,5.60);
   if(optical<1){
     const cam=cineRevealCamera(l,m,w,h,t);
@@ -633,7 +718,7 @@ function cineEnding(g,l,w,h,t){
 }
 function drawCinemaAlbum(){
   const c=$('albumCanvas'),g=c.getContext('2d');if(!g||!A.scenes.length)return;
-  if(CINE.epoch!==A.epoch){CINE.epoch=A.epoch;CINE.layout=null;CINE.mosaic=null;cineReleaseAtlas();cineClearSprites();CINE.slow=0;CINE.qualityDrops=0;CINE.lastDraw=0;CINE.lastControls=0;CINE.frameGap=0;CINE.frameCost=0;CINE.focusWarm='';CINE.failedAtlas=null;}
+  if(CINE.epoch!==A.epoch){CINE.epoch=A.epoch;CINE.layout=null;CINE.mosaic=null;CINE.collage=null;cineReleaseAtlas();cineClearSprites();CINE.slow=0;CINE.qualityDrops=0;CINE.lastDraw=0;CINE.lastControls=0;CINE.frameGap=0;CINE.frameCost=0;CINE.focusWarm='';CINE.failedAtlas=null;}
   const w=c.width,h=c.height,s=A.scenes[A.index],t=A.elapsed;
   if(!s)return;
   g.save();g.globalAlpha=1;if(!['page','tape'].includes(s.kind))cineBackground(g,w,h);
@@ -651,7 +736,7 @@ function drawCinemaAlbum(){
         if((!CINE.tableDone||!CINE.tapeDone)&&performance.now()<deadline){setTimeout(build,40);return;}
         // The loading view is a safe place for static compositing, not the animation.
         const pending=A.scenes.find(q=>q.kind==='mosaic');
-        if(pending&&A.cover)cineMosaic(pending.items,A.cover);
+        if(pending){if(pending.style==='collage')cineCollage(pending);else if(A.cover)cineMosaic(pending.items,A.cover);}
         const c=$('albumCanvas'),l=cineLayout(c.width,c.height);cineBuildAtlas(l);cineWarmFocus(l,0,true);
         if(A.epoch!==epoch)return;
         $('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();
@@ -710,7 +795,7 @@ async function cineStartVoice(scene,offset){
   try{
     let buf=m.albumAudio;if(!buf){const res=await fetch(m.data);if(!res.ok)throw Error('Voice');buf=await A.ctx.decodeAudioData(await res.arrayBuffer());m.albumAudio=buf;}
     if(token!==A.voiceToken||!A.playing)return;
-    scene.duration=Math.max(7,buf.duration+3.5);
+    scene.duration=Math.min(scene.budget||63.5,Math.max(7,buf.duration+3.5));
     const src=A.ctx.createBufferSource();src.buffer=buf;src.connect(A.voice);A.voiceSource=src;
     const lead=2.25,elapsed=A.elapsed,off=Math.max(0,elapsed-lead);
     if(off<buf.duration)src.start(A.ctx.currentTime+Math.max(0,lead-elapsed),off);
@@ -767,6 +852,57 @@ function cineSamples(){
   });
   return sample;
 }
+function cineScenarioSamples(count){
+  const base=cineSamples(),photos=base.filter(m=>m.type==='photo'),notes=base.filter(m=>m.type==='note'),tapes=base.filter(m=>m.type==='tape');
+  if(count===40)return base;
+  if(count<40){
+    const keep=new Set([...cineEvenPick(photos,count),...cineEvenPick(notes,count<=10?2:7),...cineEvenPick(tapes,count<=10?1:2)]);
+    return base.filter(m=>keep.has(m));
+  }
+  const extra=[];
+  for(let i=40;i<count;i++){
+    const source=photos[(i*17+Math.floor(i/40)*7)%photos.length],guest=String(i%240+1).padStart(3,'0');
+    extra.push({...source,guest:'Guest '+guest,guestId:'simulated-'+guest,momentKey:undefined});
+  }
+  return [...base,...extra];
+}
+// Sample-only loader. The large-count preview never decodes 1,000 big
+// canvas copies. Deduplicate sources, use bounded workers, and thumbnail
+// non-featured images for the mosaic. Live-event integration is separate.
+async function cinePrepareSample(memories,preview,sample){
+  stopAlbum();A.epoch++;const epoch=A.epoch;A.assets=new Map();A.preview=preview;A.sample=sample;A.name=eventName;
+  A.date=$('dateInput').value?new Date($('dateInput').value+'T12:00:00').toLocaleDateString($('lang').value,{day:'numeric',month:'long',year:'numeric'}):'';
+  A.coverColor=$('albumCoverColor').value;A.scenes=makeAlbumScenes(memories);A.index=0;A.elapsed=0;A.started=false;A.playing=false;A.cover=null;
+  const plan=CINE.plan,style=cineFinaleStyle(plan.photos.length);
+  show('album');$('albumEntry').classList.remove('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.add('hidden');$('albumBegin').disabled=true;
+  albumText();$('albumInfo').textContent=albumWords()[30];resizeAlbum();
+  const hero=new Set(plan.hero),bySource=new Map();
+  for(const m of plan.photos){
+    const src=m.data;let e=bySource.get(src);if(!e){e={src,items:[],hero:false};bySource.set(src,e);}
+    e.items.push(m);e.hero||=hero.has(m);
+  }
+  const sources=[...bySource.values()];let next=0;
+  const requested=style.cover||style.kind;
+  const coverSrc=requested==='guest'?plan.photos.find(m=>m.data==='album/wedding-1.jpg')?.data||plan.photos[0]?.data:albumCoverURL;
+  const coverJob=requested==='signature'?Promise.resolve(cineSignatureTarget(A.name)):loadAlbumImage(coverSrc);
+  const worker=async()=>{
+    while(next<sources.length&&A.epoch===epoch){
+      const e=sources[next++];try{
+        let im=await loadAlbumImage(e.src);if(A.epoch!==epoch)return;
+        if(im&&plan.photos.length>64){
+          const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,k=Math.min(1,(e.hero?560:96)/Math.max(iw,ih));
+          if(k<1){const c=magicCanvas(Math.max(1,Math.round(iw*k)),Math.max(1,Math.round(ih*k)));c.getContext('2d').drawImage(im,0,0,c.width,c.height);im=c;}
+        }
+        const image=cinemaAlbumImage(im);for(const m of e.items)m.albumImage=image;
+        A.assets.delete(e.src);
+      }catch(e){/* a failed contribution is omitted by the final renderer */}
+    }
+  };
+  const jobs=Array.from({length:Math.min(6,sources.length)},worker);jobs.push(coverJob.then(im=>{if(epoch===A.epoch)A.cover=im}));
+  if(document.fonts?.ready)jobs.push(document.fonts.ready.catch(()=>{}));
+  await Promise.allSettled(jobs);if(epoch!==A.epoch)return;
+  $('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();
+}
 function activateCinemaAlbum(){
   activateMagicAlbum();document.body.classList.remove('magic-album');document.body.classList.add('cinema-album');
   albumCoverURL='album/cinema-portrait.jpg';
@@ -782,7 +918,13 @@ function activateCinemaAlbum(){
       c.getContext('2d').drawImage(sheet,(i%6)*tw+(tw-cw)/2,Math.floor(i/6)*th+(th-ch)/2,cw,ch,0,0,c.width,c.height);return c;
     });A.assets.set(src,p);return p;
   };
-  sampleMemories=cineSamples;
+  const scenario=Number(params.get('photos')||40),count=[5,10,30,40,100,1000].includes(scenario)?scenario:40;
+  CINE.finale=params.get('finale')||'auto';
+  sampleMemories=()=>cineScenarioSamples(count);
+  const originalPrepare=prepareAlbum;prepareAlbum=function(memories,preview,sample){if(sample)return cinePrepareSample(memories,preview,sample);return originalPrepare(memories,preview,sample);};
+  if(params.get('finaleOnly')==='1'){
+    const originalBegin=beginAlbum;beginAlbum=function(){if(A.started)return;originalBegin();const i=A.scenes.findIndex(s=>s.kind==='mosaic');if(i>=0){goAlbum(i);cineSyncMusic(true);}};
+  }
   makeAlbumScenes=makeCinemaScenes;drawAlbum=drawCinemaAlbum;albumTick=cineTick;startAlbumVoice=cineStartVoice;
   startAlbumMusic=()=>{clearInterval(A.musicTimer);cineSyncMusic(true);};
   window.removeEventListener('resize',resizeAlbum);
