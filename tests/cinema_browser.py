@@ -28,15 +28,21 @@ with sync_playwright() as p:
    i=page.evaluate("(mode)=>mode==='second'?2:A.scenes.findIndex(s=>s.mode===mode||s.kind===mode)",mode)
    page.evaluate("([i,t])=>{goAlbum(i);A.elapsed=t;drawAlbum();$('albumControls').classList.add('faded')}",[i,t])
    page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-{label}.png'))
-  # Inspect every photo group, not just the first. The layouts must vary, preserve aspect
-  # ratios, and avoid a fixed hero-and-two-thumbnails hierarchy.
-  group_info=page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);return l.groups.filter(g=>g.members.length>1&&g.members.every(o=>o.m.type==='photo')).map(g=>({i:g.i,n:g.members.length,areaRatio:Math.max(...g.members.map(o=>o.w*o.h))/Math.min(...g.members.map(o=>o.w*o.h)),angles:g.members.map(o=>o.rotation),members:g.members.map(o=>[o.x,o.y,o.w,o.h])}));}""")
-  assert len(group_info)>=3,group_info
-  assert all(g['areaRatio']<3.2 for g in group_info if g['n']==3),group_info
-  for k,group in enumerate(group_info):
-   page.evaluate("(i)=>{goAlbum(i);A.elapsed=4.8;drawAlbum();$('albumControls').classList.add('faded')}",group['i'])
-   page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-pile-{k}.png'))
-  print('Photo piles',[(g['i'],round(g['areaRatio'],2)) for g in group_info],flush=True)
+  # All memories share a single persistent layout; sample the fraction
+  # of each framing covered by photo / letter / tape print rectangles.
+  density=page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);
+  const coverage=(cam)=>{let n=0;for(let i=0;i<24;i++)for(let j=0;j<30;j++){
+    const x=cam.x+((i+.5)/24-.5)*l.vw/cam.z,y=cam.y+((j+.5)/30-.5)*l.vh/cam.z;
+    if(l.objects.some(o=>{const dx=x-o.x,dy=y-o.y,c=Math.cos(o.rotation),s=Math.sin(o.rotation);return Math.abs(dx*c+dy*s)<o.w/2&&Math.abs(-dx*s+dy*c)<o.h/2}))n++}
+    return n/(24*30)};
+  const shots=l.groups.flatMap(g=>[coverage(cineCamera(l,g.i,A.scenes[g.i].duration*.45)),coverage(cineCamera(l,g.i,A.scenes[g.i].duration*.8))]);
+  return {count:l.objects.length,photos:l.objects.filter(o=>o.m.type==='photo').length,notes:l.objects.filter(o=>o.m.type==='note').length,tapes:l.objects.filter(o=>o.m.type==='tape').length,avg:shots.reduce((s,x)=>s+x,0)/shots.length,min:Math.min(...shots)};}""")
+  assert (density['count'],density['photos'],density['notes'],density['tapes'])==(53,40,10,3),density
+  assert density['avg']>.65 and density['min']>.35,density
+  print('Table density',density,flush=True)
+  for k,i in enumerate(page.evaluate("cineLayout($('albumCanvas').width,$('albumCanvas').height).groups.map(g=>g.i)")):
+   page.evaluate("(i)=>{goAlbum(i);A.elapsed=A.scenes[i].duration*.65;drawAlbum();$('albumControls').classList.add('faded')}",i)
+   page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-dense-{k}.png'))
   stats=page.evaluate("({ok:CINE.mosaic.ok,n:CINE.mosaic.unique,expected:A.scenes.find(s=>s.kind==='mosaic').items.length,rms:CINE.mosaic.rms})")
   assert stats['ok'] and stats['n']==stats['expected'],stats
   assert page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height),m=CINE.mosaic,a=cineRevealAnchor(l,m);return l.objects.some(o=>Math.abs(o.rotation)>.12)&&a&&m.reserved.get(a.o.m)===a.i&&cineRevealLens(m,390,844,5.08,a).zoom>20&&cineRevealLens(m,390,844,11.4,a).zoom===1;}""")
@@ -47,7 +53,7 @@ with sync_playwright() as p:
   print('Clear mosaic',sharp,flush=True)
 
   assert page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);return l.groups.slice(1).every((q,i)=>{const p=l.groups[i];const a=cineCamera(l,p.i,A.scenes[p.i].duration),b=cineCamera(l,q.i,0);return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.000001;})}""")
-  assert page.evaluate("""()=>{const source=magicSamples(),scenes=makeCinemaScenes(source),used=scenes.filter(s=>s.kind!=='mosaic').flatMap(s=>s.items||[]);return source.every(m=>used.filter(a=>a===m).length===1)&&makeCinemaScenes([]).some(s=>s.kind==='empty')&&makeCinemaScenes([{type:'photo',data:'x'}]).some(s=>s.mode==='keepsake')}""")
+  assert page.evaluate("""()=>{const source=cineSamples(),scenes=makeCinemaScenes(source),used=scenes.filter(s=>s.kind!=='mosaic').flatMap(s=>s.items||[]);return source.every(m=>used.filter(a=>a===m).length===1)&&makeCinemaScenes([]).some(s=>s.kind==='empty')&&makeCinemaScenes([{type:'photo',data:'x'}]).some(s=>s.mode==='keepsake')}""")
   page.evaluate("goAlbum(A.scenes.findIndex(s=>s.mode==='living'));resumeAlbum()")
   page.wait_for_function("A.voiceSource && A.scenes[A.index].items[0].albumAudio && CINE.music?.name==='body'",timeout=15000)
   page.wait_for_timeout(350);page.evaluate("pauseAlbum();goAlbum(A.scenes.findIndex(s=>s.kind==='mosaic'));A.elapsed=10;resumeAlbum()")

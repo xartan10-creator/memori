@@ -17,10 +17,10 @@ const CINE_LEX={
 const cineWords=()=>CINE_LEX[$('lang').value]||CINE_LEX.en;
 function makeCinemaScenes(memories){
   const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map(),photoCount=memories.filter(m=>m.type==='photo').length;
-  const maxGroup=photoCount>160?5:photoCount>60?4:3;
+  const maxGroup=photoCount>160?6:photoCount>20?5:4;
   let pending=[];
   function flush(){
-    while(pending.length){const items=pending.splice(0,maxGroup);out.push({kind:'page',mode:'photos',items,duration:items.length===1?6.2:items.length===2?7.2:8.4});}
+    while(pending.length){const items=pending.splice(0,maxGroup);out.push({kind:'page',mode:'photos',items,duration:Math.max(6.2,3.2+items.length*2.2)});}
   }
   memories.forEach((m,i)=>{
     if(!['photo','note','tape'].includes(m.type))return;
@@ -51,129 +51,82 @@ function cineRatio(m){
   if(m.type==='tape')return 1.68;
   const n=String(m.data||'').length;return n<60?1.65:n<140?1.42:n<260?1.05:.76;
 }
-function cineFit(m,box){
-  const r=cineRatio(m);let w=Math.min(box.w,box.h*r),h=w/r;return {x:box.x+box.w/2,y:box.y+box.h/2,w,h};
-}
-function cineSplit(box,ratio,gap,vertical){
-  if(vertical){const a=(box.h-gap)*ratio;return [{...box,h:a},{...box,y:box.y+a+gap,h:box.h-a-gap}];}
-  const a=(box.w-gap)*ratio;return [{...box,w:a},{...box,x:box.x+a+gap,w:box.w-a-gap}];
-}
-// Deliberately irregular compositions, like real prints set down by hand.
-// Nothing is randomly repositioned during playback; all offsets are deterministic.
+// A persistent, tactile tabletop. Print sizes and angles are stable for the
+// entire film. Pack individual memories, never precomposed slideshow panels.
 const cineRand=(n)=>{const x=Math.sin(n*91.73+37.92)*43758.5453;return x-Math.floor(x);};
-function cineSlots(items,box,wide,seed=0){
-  const n=items.length;
-  const at=(x,y,w,h)=>({x:box.x+(x-w/2)*box.w,y:box.y+(y-h/2)*box.h,w:w*box.w,h:h*box.h});
-  if(n===1)return [at(.49,.49,.96,.96)];
-  // Scatter photo-only piles with distinct, intentionally asymmetric compositions.
-  // Three prints no longer automatically get one hero slot and two subordinate slots.
-  if(items.every(m=>m.type==='photo')){
-    const variation=seed%4;
-    let places;
-    if(n===2){
-      places=wide?[
-        [[.28,.43,.64,.90],[.73,.57,.63,.96]],
-        [[.70,.37,.65,.93],[.28,.62,.65,.91]],
-        [[.33,.32,.64,.76],[.70,.68,.70,.83]],
-        [[.30,.61,.62,.90],[.70,.39,.69,.90]]
-      ][variation]:[
-        [[.39,.27,.91,.59],[.61,.73,.91,.60]],
-        [[.59,.23,.83,.59],[.41,.73,.94,.62]],
-        [[.38,.68,.87,.60],[.60,.27,.90,.57]],
-        [[.53,.29,.95,.60],[.38,.74,.87,.56]]
-      ][variation];
-    }else if(n===3){
-      places=wide?[
-        [[.18,.35,.43,.77],[.52,.63,.45,.80],[.84,.38,.45,.82]],
-        [[.28,.24,.50,.67],[.75,.49,.52,.85],[.24,.75,.47,.65]],
-        [[.78,.25,.49,.65],[.25,.50,.53,.86],[.71,.77,.51,.63]],
-        [[.20,.59,.47,.78],[.48,.31,.49,.79],[.82,.63,.43,.80]]
-      ][variation]:[
-        [[.37,.16,.79,.39],[.65,.49,.81,.40],[.41,.82,.81,.39]],
-        [[.24,.30,.64,.43],[.75,.40,.62,.43],[.48,.70,.69,.43]],
-        [[.52,.25,.69,.43],[.24,.64,.62,.43],[.77,.73,.64,.43]],
-        [[.27,.36,.64,.47],[.72,.22,.64,.45],[.61,.72,.70,.43]]
-      ][variation];
-    }else{
-      // Larger guest piles also use offset rows, not a perfectly centered grid.
-      const cols=wide?3:2,rows=Math.ceil(n/cols);
-      places=items.map((_,i)=>{
-        const row=Math.floor(i/cols),col=i%cols,last=Math.min(cols,n-row*cols);
-        const cx=(col+.5+(cols-last)*.50)/cols+(cineRand(seed*19+i+31)-.5)*.14;
-        const cy=(row+.5)/rows+(cineRand(seed*23+i+52)-.5)*.14;
-        return [cx,cy,(1.14+cineRand(seed*7+i)*.12)/cols,(1.10+cineRand(seed*11+i)*.11)/rows];
-      });
-    }
-    return places.map(([x,y,w,h],i)=>at(x+(cineRand(seed*29+i+81)-.5)*.05,y+(cineRand(seed*31+i+98)-.5)*.035,w,h));
-  }
-  // Preserve the readable note/cassette composition and standalone memories.
-  if(n===2){
-    if(wide)return [at(.28,.47,.62,.98),at(.76,.56,.60,.89)];
-    return [at(.47,.27,.93,.63),at(.55,.76,.88,.57)];
-  }
-  if(n===3&&items[0].type==='tape'){
-    if(wide)return [at(.77,.29,.49,.53),at(.28,.49,.64,.96),at(.74,.73,.50,.53)];
-    return [at(.57,.81,.86,.37),at(.44,.27,.92,.61),at(.49,.59,.82,.34)];
-  }
-  let cols=wide?3:2,rows=Math.ceil(n/cols);
-  return items.map((_,i)=>at((i%cols+.5)/cols+(cineRand(i+9)-.5)*.08,(Math.floor(i/cols)+.5)/rows+(cineRand(i+22)-.5)*.09,1.12/cols,1.13/rows));
-}
-// Control the amount of overlap, rather than forcing the photo pile into a grid.
-// A little corner overlap is intentional, but the central subjects stay visible.
-function cineTidyPile(members){
-  if(members.length<2)return;
-  const areas=members.map(o=>o.w*o.h).sort((a,b)=>a-b),median=areas[Math.floor(areas.length/2)];
-  for(const o of members){
-    const area=o.w*o.h;
-    const scale=cineClamp(Math.sqrt(cineClamp(area,median*.69,median*1.42)/area),.89,1.12);
-    o.w*=scale;o.h*=scale;
-  }
-  for(let pass=0;pass<4;pass++)for(let i=0;i<members.length;i++)for(let j=i+1;j<members.length;j++){
-    const a=members[i],b=members[j],dx=b.x-a.x,dy=b.y-a.y;
-    const ox=(a.w+b.w)/2-Math.abs(dx),oy=(a.h+b.h)/2-Math.abs(dy);
-    if(ox<=0||oy<=0)continue;
-    const allowed=Math.min(a.w*a.h,b.w*b.h)*.14;
-    if(ox*oy<=allowed)continue;
-    const sx=ox-allowed/oy,sy=oy-allowed/ox;
-    if(sx<sy){const v=(dx>=0?1:-1)*sx*.52;a.x-=v;b.x+=v;}
-    else{const v=(dy>=0?1:-1)*sy*.52;a.y-=v;b.y+=v;}
-  }
-}
 function cineLayout(w,h){
   const ratio=w/h,wide=ratio>=1,key=[A.epoch,ratio.toFixed(3),A.scenes.length].join(':');
   if(CINE.layout?.key===key)return CINE.layout;
   const min=Math.min(w,h),vw=w/min*1000,vh=h/min*1000;
   const gallery=A.scenes.map((s,i)=>({s,i})).filter(x=>['page','tape'].includes(x.s.kind));
-  const cols=wide?Math.min(3,Math.max(1,Math.ceil(Math.sqrt(gallery.length*1.4)))):Math.min(3,Math.max(1,Math.ceil(Math.sqrt(gallery.length))));
   const groups=[],objects=[];
-  gallery.forEach(({s,i},k)=>{
-    const row=Math.floor(k/cols),ci=k%cols,n=Math.min(cols,gallery.length-row*cols),col=(row%2?n-1-ci:ci)+(cols-n)/2;
-    const x=col*vw*.88+(cineRand(k+110)-.5)*vw*.15+(row%2?.036:-.036)*vw;
-    const y=row*vh*.84+(cineRand(k+210)-.5)*vh*.12;
-    const box={x:x-vw*.357,y:y-vh*.357,w:vw*.714,h:vh*.714};
-    const photoPile=s.items.every(m=>m.type==='photo'),slots=cineSlots(s.items,box,wide,k);
-    const members=s.items.map((m,j)=>{
-      const q=objects.length,fit=cineFit(m,slots[j]),sign=photoPile?(cineRand(q+901)>.47?1:-1):((j+k)%2?1:-1),tilt=sign*(photoPile?(.055+cineRand(q+44)*.165):(.047+cineRand(q+44)*.105));
-      const o={...fit,m,scene:i,ordinal:q,
-        x:fit.x+(cineRand(q+64)-.5)*vw*.032,
-        y:fit.y+(cineRand(q+82)-.5)*vh*.036,
-        w:fit.w*(1.015+cineRand(q+32)*.085),h:fit.h*(1.015+cineRand(q+32)*.085),
-        rotation:tilt,zOrder:m.type==='photo'?j:m.type==='note'?8:9};
-      objects.push(o);return o;
+  for(const {s,i} of gallery)for(const m of s.items){
+    const q=objects.length,r=cineRatio(m),base=m.type==='tape'?280:m.type==='note'?340:350;
+    const area=base*base*(.70+cineRand(q+232)*.71),height=Math.sqrt(area/r),width=height*r;
+    objects.push({m,scene:i,ordinal:q,w:width,h:height,rotation:(cineRand(q+901)>.48?1:-1)*(.055+cineRand(q+44)*.21),zOrder:m.type==='photo'?0:m.type==='note'?1:2,envelope:m.type==='note'&&q%3!==1});
+  }
+  const total=objects.reduce((a,o)=>a+o.w*o.h,0);
+  const target=Math.max(850,Math.sqrt(total*(wide?1.62:.65))*.96),rows=[];
+  let row=[],used=0;
+  for(const o of objects){
+    const add=o.w*(row.length?.81:1);
+    if(row.length>=2&&used+add>target*1.10){rows.push(row);row=[];used=0;}
+    used+=o.w*(row.length?.81:1);row.push(o);
+  }
+  if(row.length)rows.push(row);
+  // Alternating travel direction and staggered, slightly overlapping real prints.
+  // Variable photo formats and note sizes break up any obvious grid.
+  let y=0,prevHeight=0;
+  rows.forEach((r,k)=>{
+    const list=k%2?r.slice().reverse():r.slice(),height=Math.max(...r.map(o=>o.h));
+    const rowWidth=list.reduce((a,o,i)=>a+o.w-(i?Math.min(o.w,list[i-1].w)*(.13+cineRand(o.ordinal+17)*.11):0),0);
+    if(k)y+=(prevHeight+height)*.5*.76;
+    const offset=(cineRand(k+610)-.5)*185;
+    let x=(target-rowWidth)*.5+offset;
+    // A short end row follows the snake rather than floating in the middle.
+    if(k===rows.length-1&&k&&rowWidth<target*.65)x=k%2?target-rowWidth-35:35;
+    list.forEach((o,i)=>{
+      if(i)x-=Math.min(o.w,list[i-1].w)*(.13+cineRand(o.ordinal+17)*.11);
+      o.x=x+o.w/2+(cineRand(o.ordinal+67)-.5)*44;
+      o.y=y+(cineRand(o.ordinal+87)-.5)*height*.27;
+      x+=o.w;
     });
-    if(photoPile)cineTidyPile(members);
-    // Actual bounds of the laid-out cards determine zoom; no reserved space for missing memories.
-    const bounds=cineBounds(members),cx=(bounds.l+bounds.r)/2,cy=(bounds.t+bounds.b)/2;
-    const z=Math.min(1.40,vw*.88/Math.max(1,bounds.r-bounds.l),vh*.85/Math.max(1,bounds.b-bounds.t));
-    const start={x:cx,y:cy,z},end={x:cx+vw*.012*(row%2?-1:1),y:cy-vh*.01,z:z*.97};
-    if(s.mode==='living'&&!wide&&members.length>2){
-      const focus=cineBounds(members.filter(o=>o.m.type!=='photo'));
-      end.x=(focus.l+focus.r)/2;end.y=(focus.t+focus.b)/2;end.z=Math.min(1.38,vw*.85/(focus.r-focus.l),vh*.73/(focus.b-focus.t));
-    }
-    groups.push({i,start,end,members,mode:s.mode});
+    prevHeight=height;
   });
-  const bounds=cineBounds(objects),overview={x:(bounds.l+bounds.r)/2,y:(bounds.t+bounds.b)/2,z:Math.min(vw*.84/Math.max(1,bounds.r-bounds.l),vh*.76/Math.max(1,bounds.b-bounds.t),1.0)};
-  const drawOrder=objects.slice().sort((a,b)=>a.scene-b.scene||a.zOrder-b.zOrder);
+  const bounds=cineBounds(objects),bw=bounds.r-bounds.l,bh=bounds.b-bounds.t;
+  function frame(o,zoom,dx=0,dy=0,focus=null){
+    const z=zoom,hw=vw/z/2,hh=vh/z/2;
+    // Let prints spill beyond the crop. Near the perimeter, favour a view
+    // of the rest of the table instead of exposing bare wood.
+    const lx=bounds.l+hw*.95,rx=bounds.r-hw*.95,ty=bounds.t+hh*.95,by=bounds.b-hh*.95;
+    let x=lx<=rx?cineClamp(o.x+dx,lx,rx):(bounds.l+bounds.r)/2,y=ty<=by?cineClamp(o.y+dy,ty,by):(bounds.t+bounds.b)/2;
+    if(focus){
+      const ax=Math.max(0,hw*.94-(focus.r-focus.l)/2),ay=Math.max(0,hh*.94-(focus.b-focus.t)/2),cx=(focus.l+focus.r)/2,cy=(focus.t+focus.b)/2;
+      x=cineClamp(x,cx-ax,cx+ax);y=cineClamp(y,cy-ay,cy+ay);
+    }
+    return {x,y,z};
+  }
+  for(const {s,i} of gallery){
+    const members=objects.filter(o=>o.scene===i),photoOnly=members.every(o=>o.m.type==='photo');
+    const points=members.map(o=>{
+      const b=cineBounds([o]);
+      const z=photoOnly?cineClamp(1000/Math.sqrt(o.w*o.h)*.39,.98,1.25):
+        Math.min(1.87,vw*.77/(b.r-b.l),vh*.66/(b.b-b.t));
+      return frame(o,z,0,0,photoOnly?null:b);
+    });
+    // Keep a tape (and its associated letter) in view while its voice plays.
+    if(s.kind==='tape'){
+      const focus=members[0],b=cineBounds(members),fb=cineBounds([focus]),z=Math.min(1.58,vw*.85/(b.r-b.l),vh*.80/(b.b-b.t));
+      const p=frame({x:(b.l+b.r)/2,y:(b.t+b.b)/2},z,0,0,b);
+      const tapeZoom=Math.min(1.48,vw*.72/(fb.r-fb.l),vh*.65/(fb.b-fb.t));
+      points.splice(0,points.length,p,frame(focus,tapeZoom,10,-8,fb));
+    }else if(members.length===1){
+      const p=points[0];points.push(frame(members[0],p.z*1.035,10,-13,photoOnly?null:cineBounds(members)));
+    }
+    groups.push({i,start:points[0],end:points.at(-1),points,members,mode:s.mode});
+  }
+  const overview={x:(bounds.l+bounds.r)/2,y:(bounds.t+bounds.b)/2,z:Math.min(vw*.97/Math.max(1,bw),vh*.92/Math.max(1,bh),1.22)};
+  const drawOrder=objects.slice().sort((a,b)=>a.zOrder-b.zOrder||a.ordinal-b.ordinal);
   const layout={key,vw,vh,wide,groups,objects,drawOrder,overview,byIndex:new Map(groups.map(g=>[g.i,g]))};
   CINE.layout=layout;return layout;
 }
@@ -190,9 +143,14 @@ function cineCamera(layout,index,t){
   if(!group)return layout.groups[0]?.start||layout.overview;
   const n=layout.groups.indexOf(group),prior=n>0?layout.groups[n-1].end:group.start;
   if(reducedAlbum())return group.start;
-  const dur=A.scenes[index].duration,travel=Math.min(2.25,dur*.32),p=cineEase(t/travel);
-  if(t<travel)return cineInter(prior,group.start,p);
-  return cineInter(group.start,group.end,cineEase((t-travel)/Math.max(.1,dur-travel)));
+  const dur=A.scenes[index].duration,travel=Math.min(2.25,dur*.32);
+  if(t<travel)return cineInter(prior,group.start,cineEase(t/travel));
+  // Slide past each print in the same world. Curved Catmull-Rom tracking
+  // makes each shot a continuous camera movement, rather than stop/start cuts.
+  const points=group.points,p=cineEase((t-travel)/Math.max(.1,dur-travel))*(points.length-1);
+  const j=Math.min(points.length-2,Math.floor(p)),u=cineClamp(p-j),a=points[Math.max(0,j-1)],b=points[j],c=points[j+1],d=points[Math.min(points.length-1,j+2)];
+  const value=k=>.5*((2*b[k])+(-a[k]+c[k])*u+(2*a[k]-5*b[k]+4*c[k]-d[k])*u*u+(-a[k]+3*b[k]-3*c[k]+d[k])*u*u*u);
+  return {x:value('x'),y:value('y'),z:Math.max(.25,value('z'))};
 }
 function cineProject(o,cam,w,h){
   const k=Math.min(w,h)/1000*cam.z;
@@ -297,7 +255,7 @@ function cineSprite(o,detail){
     const im=m.albumImage,b=Math.max(2,w*.021),bottom=Math.max(7,w*.053);
     g.shadowColor='#080400c9';g.shadowBlur=pad*.64;g.shadowOffsetX=pad*.13;g.shadowOffsetY=pad*.24;
     const paper=g.createLinearGradient(pad,pad,pad+w,pad+h);
-    paper.addColorStop(0,'#fcf8f0');paper.addColorStop(.65,'#f1ece3');paper.addColorStop(1,'#e5daca');
+    paper.addColorStop(0,'#f5ede0');paper.addColorStop(.65,'#eae0d0');paper.addColorStop(1,'#dbccb6');
     fillA(g,pad,pad,w,h,Math.max(.3,w*.001),paper);g.shadowColor='transparent';
     g.strokeStyle='rgba(255,255,255,.50)';g.lineWidth=Math.max(.4,w*.0014);g.strokeRect(pad+.6,pad+.6,w-1.2,h-1.2);
     if(im){const iw=im.width||im.naturalWidth,ih=im.height||im.naturalHeight,k=Math.min((w-2*b)/iw,(h-b-bottom)/ih);g.drawImage(im,pad+(w-iw*k)/2,pad+b+((h-b-bottom)-ih*k)/2,iw*k,ih*k);}
@@ -320,6 +278,20 @@ function cineDrawCard(g,o,p,t,opacity=1,active=false){
   }
   g.restore();
 }
+function cineEnvelope(g,o,p,alpha){
+  g.save();g.globalAlpha*=alpha;g.translate(p.x+p.w*.15,p.y+p.h*.15);g.rotate(p.rotation-.16);
+  const w=p.w*1.04,h=p.h*.84,x=-w/2,y=-h/2;
+  const paper=g.createLinearGradient(x,y,x+w,y+h);paper.addColorStop(0,'#9c825e');paper.addColorStop(.55,'#b69b75');paper.addColorStop(1,'#80694c');
+  g.shadowColor='#080400ba';g.shadowBlur=Math.min(w,h)*.045;g.shadowOffsetY=h*.025;g.fillStyle=paper;g.fillRect(x,y,w,h);g.shadowColor='transparent';
+  g.strokeStyle='#67503364';g.lineWidth=Math.max(.5,w*.004);g.beginPath();g.moveTo(x,y+h);g.lineTo(0,y+h*.34);g.lineTo(x+w,y+h);g.stroke();
+  g.fillStyle='#bda17a';g.beginPath();g.moveTo(x,y);g.lineTo(x+w,y);g.lineTo(0,y+h*.58);g.closePath();g.fill();g.stroke();g.restore();
+}
+function cineLight(g,w,h,alpha){
+  g.save();g.globalAlpha*=alpha;
+  const light=g.createRadialGradient(w*.49,h*.46,Math.min(w,h)*.15,w*.49,h*.46,Math.hypot(w,h)*.56);
+  light.addColorStop(0,'rgba(34,21,9,0)');light.addColorStop(.42,'rgba(39,24,12,.13)');light.addColorStop(.78,'rgba(18,12,8,.39)');light.addColorStop(1,'rgba(6,4,3,.65)');
+  g.fillStyle=light;g.fillRect(0,0,w,h);g.restore();
+}
 function cineDrawWall(g,l,cam,w,h,index,t,alpha=1){
   // A real table is already laid out; the travelling camera discovers the memories.
   // No cards pop into existence, scale up, or fly around the table.
@@ -327,8 +299,10 @@ function cineDrawWall(g,l,cam,w,h,index,t,alpha=1){
     const current=o.scene===index,p=cineProject(o,cam,w,h);
     const a=Math.abs(p.rotation),ex=(p.w*Math.cos(a)+p.h*Math.sin(a))*.55,ey=(p.w*Math.sin(a)+p.h*Math.cos(a))*.55;
     if(p.x+ex<0||p.x-ex>w||p.y+ey<0||p.y-ey>h)continue;
+    if(o.envelope)cineEnvelope(g,o,p,alpha);
     cineDrawCard(g,o,p,current?t:-1,alpha,current&&o.m.type==='tape');
   }
+  cineLight(g,w,h,alpha);
 }
 function cineCrop(g,im,x,y,w,h){
   const iw=im.width||im.naturalWidth,ih=im.height||im.naturalHeight,k=Math.max(w/iw,h/ih);
@@ -497,7 +471,7 @@ function drawCinemaAlbum(){
   if(s.kind==='opening'){
     if(A.started){
       const l=cineLayout(w,h);
-      if(l.groups.length)cineTable(g,w,h,l.groups[0].start,cineP(t,3.9,5.5));
+      if(l.groups.length){const alpha=cineP(t,3.9,5.5);cineTable(g,w,h,l.groups[0].start,alpha);cineDrawWall(g,l,l.groups[0].start,w,h,-1,0,alpha);}
     }
     cineOpening(g,w,h,t);
     // Compute the mosaic before the reveal so the pullback does not hitch on a slower phone.
@@ -585,9 +559,42 @@ function cineTick(now){
   }
   A.raf=requestAnimationFrame(cineTick);
 }
+function cineSamples(){
+  const sample=magicSamples(),names=['Nora','Besnik','Amelia','Valon','Hana','Luan','Adela','Ilir'];
+  const letters=[
+    'The way you looked at each other tonight said everything. Hold on to that feeling forever.',
+    'May your home always be full of music, laughter, and the people you love.',
+    'I will remember your first dance for the rest of my life. What a beautiful night.',
+    'Never stop making each other laugh. The little moments are the big ones.',
+    'Wishing you a thousand ordinary mornings together, and a lifetime of extraordinary memories.',
+    'Seeing all your favourite people in one room was the sweetest part of today.',
+    'To new adventures, slow Sundays, dancing in the kitchen, and growing old together.',
+    'Thank you for letting us be part of your story. All our love, always.'
+  ];
+  names.forEach((guest,i)=>{
+    const guestId='cinema-guest-'+i;
+    for(let j=0;j<3;j++)sample.push({type:'photo',guest,guestId,data:'album/cinema-sheet.jpg#tile='+(i*3+j)});
+    sample.push({type:'note',guest,guestId,data:letters[i]});
+    if(i===1||i===6)sample.push({type:'tape',guest,guestId,data:'album/cinema-voice-'+(i===1?'mira':'ardit')+'.mp3',duration:7.5});
+  });
+  return sample;
+}
 function activateCinemaAlbum(){
   activateMagicAlbum();document.body.classList.remove('magic-album');document.body.classList.add('cinema-album');
   albumCoverURL='album/cinema-portrait.jpg';
+  const previousLoad=loadAlbumImage;
+  loadAlbumImage=function(src){
+    const match=typeof src==='string'&&src.match(/^(album\/cinema-sheet\.jpg)#tile=(\d+)$/);
+    if(!match)return previousLoad(src);
+    if(A.assets.has(src))return A.assets.get(src);
+    const p=previousLoad(match[1]).then(sheet=>{
+      if(!sheet)return null;const i=Number(match[2]),tw=sheet.naturalWidth/6,th=sheet.naturalHeight/4;
+      const portrait=[1,2,4,12,14,18,23].includes(i),landscape=[3,5,6,8,17,20,21,22].includes(i);
+      const cw=portrait?tw*.84:tw,ch=landscape?th*.81:th,c=magicCanvas(cw,ch);
+      c.getContext('2d').drawImage(sheet,(i%6)*tw+(tw-cw)/2,Math.floor(i/6)*th+(th-ch)/2,cw,ch,0,0,c.width,c.height);return c;
+    });A.assets.set(src,p);return p;
+  };
+  sampleMemories=cineSamples;
   makeAlbumScenes=makeCinemaScenes;drawAlbum=drawCinemaAlbum;albumTick=cineTick;startAlbumVoice=cineStartVoice;
   startAlbumMusic=()=>{clearInterval(A.musicTimer);cineSyncMusic(true);};
   const pause=pauseAlbum,stop=stopAlbum,finish=finishAlbumExport,abort=abortExport;
