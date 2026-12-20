@@ -17,17 +17,17 @@ const CINE_LEX={
 const cineWords=()=>CINE_LEX[$('lang').value]||CINE_LEX.en;
 // Bounded reveal planner. A film is a curated presentation, not a dump of
 // every contribution. Keep the complete photo set for the closing composition.
-const CINE_MAX_REVEAL=540,CINE_MAX_HEROES=64;
+const CINE_MAX_REVEAL=540,CINE_MAX_HEROES=64,CINE_PHOTO_SECONDS=3.6,CINE_VOICE_MAX=12;
 function cineEvenPick(list,n){
   if(n>=list.length)return list.slice();
   if(n<=0)return [];
   return Array.from({length:n},(_,i)=>list[Math.min(list.length-1,Math.floor((i+.5)*list.length/n))]);
 }
-function cineNoteSeconds(m){return Math.max(7.5,Math.ceil(String(m.data).trim().split(/\s+/).length/2.4)+3.5);}
-function cineTapeSeconds(m){return Math.max(4,Math.min(60,Number(m.duration)||60))+3.5;}
+function cineNoteSeconds(m){return cineClamp(2.8+String(m.data).trim().split(/\s+/).length/2.8,5.4,8.5);}
+function cineTapeSeconds(m){return cineClamp((Number(m.duration)||60)+2.2,4.8,CINE_VOICE_MAX);}
 function cinePlan(memories){
   const photos=memories.filter(m=>m.type==='photo'),notes=memories.filter(m=>m.type==='note'),tapes=memories.filter(m=>m.type==='tape');
-  const hero=cineEvenPick(photos,CINE_MAX_HEROES),fixed=5.5+18+10,available=CINE_MAX_REVEAL-fixed-hero.length*4.8;
+  const hero=cineEvenPick(photos,CINE_MAX_HEROES),fixed=5.5+18+10,available=CINE_MAX_REVEAL-fixed-hero.length*CINE_PHOTO_SECONDS;
   const sum=notes.reduce((a,m)=>a+cineNoteSeconds(m),0)+tapes.reduce((a,m)=>a+cineTapeSeconds(m),0);
   let keepNotes=notes,keepTapes=tapes;
   if(sum>available){
@@ -50,9 +50,27 @@ function cineFinaleStyle(count,choice=CINE.finale){
   if(count<30)return {kind:'collage',cover:selected==='auto'||selected==='collage'?null:selected};
   return {kind:selected==='auto'?'portrait':selected,cover:null};
 }
+// Two independent, deterministic arrangements: the tabletop and the film.
+// Notes and tapes remain interspersed even when submissions arrived in batches.
+function cineShuffle(list,seed){
+  const result=list.slice();
+  for(let i=result.length-1;i>0;i--){const j=Math.floor(cineRand(seed+i*13.7)*(i+1));[result[i],result[j]]=[result[j],result[i]];}
+  return result;
+}
+function cineInterleave(list,seed,getScene=x=>x){
+  const photos=[],notes=[],tapes=[];
+  for(const item of list){const s=getScene(item);(s.kind==='tape'?tapes:s.items[0]?.type==='photo'?photos:notes).push(item);}
+  const p=cineShuffle(photos,seed+11),n=cineShuffle(notes,seed+37),v=cineShuffle(tapes,seed+71);
+  // Space voices between letters and space both between photographs.
+  const extras=[...n.map((item,i)=>({item,key:(i+.5)/n.length})),...v.map((item,i)=>({item,key:(i+.5)/v.length+.0001}))].sort((a,b)=>a.key-b.key).map(x=>x.item);
+  if(!p.length)return extras;
+  const slots=Array.from({length:p.length},()=>[]);
+  for(let i=0;i<extras.length;i++)slots[Math.min(p.length-1,Math.floor((i+.5)*p.length/extras.length))].push(extras[i]);
+  return p.flatMap((shot,i)=>[shot,...slots[i]]);
+}
 function makeCinemaScenes(memories){
   const plan=cinePlan(memories);CINE.plan=plan;const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map();
-  const photoShot=(m,mode='photos')=>out.push({kind:'page',mode,items:[m],duration:4.8});
+  const photoShot=(m,mode='photos')=>out.push({kind:'page',mode,items:[m],duration:CINE_PHOTO_SECONDS});
   plan.memories.forEach((m,i)=>{
     if(!['photo','note','tape'].includes(m.type))return;
     if(m.type==='photo'&&m.momentKey){if(!moments.has(m.momentKey))moments.set(m.momentKey,[]);moments.get(m.momentKey).push(m);return;}
@@ -69,6 +87,8 @@ function makeCinemaScenes(memories){
     for(const note of notes)out.push({kind:'page',mode:'letter',items:[note],duration:cineNoteSeconds(note)});
   }
   for(const list of moments.values())for(const photo of list)photoShot(photo,list.length>1?'moment':'photos');
+  const shots=cineInterleave(out.splice(1),171.3+plan.photos.length);
+  out.push(...shots);
   const photos=plan.photos,style=cineFinaleStyle(photos.length);
   if(out.length>1)out.push({kind:'mosaic',mode:style.kind==='collage'?'collage':'mosaic',style:style.kind,coverStyle:style.cover,items:photos,duration:18});
   else out.push({kind:'empty',duration:4});
@@ -89,7 +109,8 @@ function cineLayout(w,h){
   const min=Math.min(w,h),vw=w/min*1000,vh=h/min*1000;
   const gallery=A.scenes.map((s,i)=>({s,i})).filter(x=>['page','tape'].includes(x.s.kind));
   const groups=[],objects=[];
-  for(const {s,i} of gallery)for(const m of s.items){
+  const packing=cineInterleave(gallery,713.8+gallery.length,x=>x.s);
+  for(const {s,i} of packing)for(const m of s.items){
     const q=objects.length,r=cineRatio(m),base=m.type==='tape'?280:m.type==='note'?340:350;
     const area=base*base*(.70+cineRand(q+232)*.71),height=Math.sqrt(area/r),width=height*r;
     objects.push({m,scene:i,ordinal:q,w:width,h:height,rotation:(cineRand(q+901)>.48?1:-1)*(.055+cineRand(q+44)*.21),zOrder:m.type==='photo'?0:m.type==='note'?1:2,envelope:m.type==='note'&&q%3!==1});
@@ -103,7 +124,7 @@ function cineLayout(w,h){
     used+=o.w*(row.length?.81:1);row.push(o);
   }
   if(row.length)rows.push(row);
-  // Alternating travel direction and staggered, slightly overlapping real prints.
+  // Independent spatial arrangement: alternate packing direction, not the playback direction.
   // Variable photo formats and note sizes break up any obvious grid.
   let y=0,prevHeight=0;
   rows.forEach((r,k)=>{
@@ -178,7 +199,8 @@ function cineBounds(objects){
 }
 function cineTravel(group,prior,duration){
   const photo=group.members.length===1&&group.members[0].m.type==='photo';
-  return photo?Math.min(2.1,Math.max(1.3,Math.hypot(group.start.x-prior.x,group.start.y-prior.y)/480)):Math.min(2.25,duration*.32);
+  const distance=Math.hypot(group.start.x-prior.x,group.start.y-prior.y);
+  return photo?cineClamp(.92+distance/1500,.92,1.76):Math.min(1.85,duration*.30,.98+distance/1450);
 }
 function cineCamera(layout,index,t){
   const group=layout.byIndex.get(index);
@@ -187,7 +209,18 @@ function cineCamera(layout,index,t){
   if(reducedAlbum())return group.start;
   const scene=A.scenes[index],dur=scene.duration,singlePhoto=group.members.length===1&&group.members[0].m.type==='photo';
   const travel=cineTravel(group,prior,dur);
-  if(t<travel)return cineInter(prior,group.start,cineEase(t/travel));
+  if(t<travel){
+    const u=cineClamp(t/travel),p=cineEase(u),cam=cineInter(prior,group.start,p);
+    const dx=group.start.x-prior.x,dy=group.start.y-prior.y,distance=Math.hypot(dx,dy);
+    // Long lateral leaps pull back briefly, then settle into the next print.
+    // A gentle curved route prevents a mechanical left-to-right scan.
+    const bend=Math.sin(Math.PI*p)**2,span=Math.min(70,distance*.07)*(cineRand(index+92)>.5?1:-1);
+    if(distance>1){cam.x+=-dy/distance*span*bend;cam.y+=dx/distance*span*bend;}
+    const wide=Math.min(cam.z,Math.max(layout.overview.z*1.24,Math.min(prior.z,group.start.z)/(1+distance/650)));
+    const pullback=cineEase(u/.30)*cineEase((1-u)/.30);
+    cam.z=cineMix(cam.z,wide,pullback*cineClamp((distance-250)/500));
+    return cam;
+  }
   if(singlePhoto)return cineInter(group.start,group.end,cineEase((t-travel)/Math.max(.1,dur-travel)));
   // Slide past each print in the same world. Curved Catmull-Rom tracking
   // makes each shot a continuous camera movement, rather than stop/start cuts.
@@ -490,9 +523,9 @@ function cineRenderTable(g,l,cam,w,h,index,t,alpha=1){
   }
   // Tapes remain physical objects: only the two moving reels are drawn live.
   const group=l.byIndex.get(index);
-  if(t>2.25&&group&&CINE.tapeTexture){
+  if(t>1.55&&group&&CINE.tapeTexture){
     const o=group.members.find(o=>o.m.type==='tape');
-    if(o){const p=cineProject(o,cam,w,h);g.save();g.translate(p.x,p.y);g.rotate(reducedAlbum()?0:p.rotation);cineTapeReels(g,-p.w/2,-p.h/2,p.w,p.h,t-2.25);g.restore();}
+    if(o){const p=cineProject(o,cam,w,h);g.save();g.translate(p.x,p.y);g.rotate(reducedAlbum()?0:p.rotation);cineTapeReels(g,-p.w/2,-p.h/2,p.w,p.h,t-1.55);g.restore();}
   }
   g.restore();cineLight(g,w,h,alpha);
 }
@@ -795,10 +828,15 @@ async function cineStartVoice(scene,offset){
   try{
     let buf=m.albumAudio;if(!buf){const res=await fetch(m.data);if(!res.ok)throw Error('Voice');buf=await A.ctx.decodeAudioData(await res.arrayBuffer());m.albumAudio=buf;}
     if(token!==A.voiceToken||!A.playing)return;
-    scene.duration=Math.min(scene.budget||63.5,Math.max(7,buf.duration+3.5));
-    const src=A.ctx.createBufferSource();src.buffer=buf;src.connect(A.voice);A.voiceSource=src;
-    const lead=2.25,elapsed=A.elapsed,off=Math.max(0,elapsed-lead);
-    if(off<buf.duration)src.start(A.ctx.currentTime+Math.max(0,lead-elapsed),off);
+    scene.duration=Math.min(scene.budget||CINE_VOICE_MAX,cineClamp(buf.duration+2.2,4.8,CINE_VOICE_MAX));
+    const src=A.ctx.createBufferSource(),level=A.ctx.createGain();src.buffer=buf;src.connect(level);level.connect(A.voice);A.voiceSource=src;
+    const lead=1.55,elapsed=A.elapsed,off=Math.max(0,elapsed-lead);
+    const start=A.ctx.currentTime+Math.max(0,lead-elapsed),remaining=Math.min(buf.duration-off,scene.duration-Math.max(lead,elapsed)-.25);
+    if(remaining>0){
+      // A long recording is an excerpt in the film, not a truncated stored memory.
+      if(off+remaining<buf.duration-.02){level.gain.setValueAtTime(1,start);level.gain.setValueAtTime(1,start+Math.max(0,remaining-.45));level.gain.linearRampToValueAtTime(0,start+remaining);}
+      src.start(start,off,remaining);
+    }
   }catch(e){if(token===A.voiceToken){albumNotice(albumWords()[35]);musicLevel(false);scene.duration=Math.min(scene.duration,6);}}
 }
 function cineTick(now){
@@ -926,6 +964,8 @@ function activateCinemaAlbum(){
     const originalBegin=beginAlbum;beginAlbum=function(){if(A.started)return;originalBegin();const i=A.scenes.findIndex(s=>s.kind==='mosaic');if(i>=0){goAlbum(i);cineSyncMusic(true);}};
   }
   makeAlbumScenes=makeCinemaScenes;drawAlbum=drawCinemaAlbum;albumTick=cineTick;startAlbumVoice=cineStartVoice;
+  const previousAccessible=albumAccessible;
+  albumAccessible=function(){const scene=A.scenes[A.index];if(scene?.kind==='mosaic')$('albumAccessible').textContent=A.name+' — '+scene.items.length;else previousAccessible();};
   startAlbumMusic=()=>{clearInterval(A.musicTimer);cineSyncMusic(true);};
   window.removeEventListener('resize',resizeAlbum);
   resizeAlbum=function(){

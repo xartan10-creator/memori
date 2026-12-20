@@ -23,15 +23,15 @@
 <fieldset><label for="finale">Ending</label><select id="finale"><option value="auto">Automatic (recommended)</option><option value="portrait">Portrait — sample chosen cover</option><option value="guest">Guest photograph</option><option value="signature">Couple’s initials</option><option value="collage">Photographs only — no cover</option></select></fieldset>
 <div class="stats" aria-live="polite"><div><strong id="featured">40</strong><span>Individual photo close-ups</span></div><div><strong id="duration">9 min max</strong><span>Estimated film length</span></div></div>
 <p class="caption" id="description"></p>
-<div class="actions"><a id="full" href="../?demo=1&album=1&cinema=1&v=9&photos=40&finale=auto">Watch full reveal</a><a id="ending" href="../?demo=1&album=1&cinema=1&v=9&photos=40&finale=auto&finaleOnly=1">Preview ending · 28 seconds</a></div>
+<div class="actions"><a id="full" href="../?demo=1&album=1&cinema=1&v=10&photos=40&finale=auto">Watch full reveal</a><a id="ending" href="../?demo=1&album=1&cinema=1&v=10&photos=40&finale=auto&finaleOnly=1">Preview ending · 28 seconds</a></div>
 <p class="small">Fictional sample memories. The 1,000-photo simulation reuses 40 sample images. These settings demonstrate the proposed organizer and admin choices; they do not change a live event.</p>
 </div></section></main>
 <script>
-const duration={10:'1m 53s',30:'4m 18s',40:'5m 30s',1000:'7m 25s'};
+const duration={10:'1m 36s',30:'3m 28s',40:'4m 23s',1000:'5m 49s'};
 function update(){const n=Number(document.querySelector('input[name=photos]:checked').value),style=document.getElementById('finale').value;document.getElementById('featured').textContent=Math.min(n,64);document.getElementById('duration').textContent=duration[n];
 const ending=n<30?(style==='auto'||style==='collage'?'A composed photo collage, without repeating photographs.':'A composed photo collage, followed by the chosen cover.'):style==='collage'?'All photographs form a closing collage.':style==='signature'?'The photographs form a champagne-gold monogram.':style==='guest'?'The photographs come together as a guest image.':'The photographs come together as a chosen portrait.';
 document.getElementById('description').textContent=ending+(n>64?' Featured memories are selected across the event to keep the reveal short.':'');
-const url='../?'+new URLSearchParams({demo:'1',album:'1',cinema:'1',v:'9',photos:n,finale:style});document.getElementById('full').href=url;document.getElementById('ending').href=url+'&finaleOnly=1'}
-document.querySelectorAll('input,select').forEach(el=>el.addEventListener('change',update));update();
+const url='../?'+new URLSearchParams({demo:'1',album:'1',cinema:'1',v:'10',photos:n,finale:style});document.getElementById('full').href=url;document.getElementById('ending').href=url+'&finaleOnly=1'}
+document.querySelectorAll('input,select').forEach(el=>el.addEventListener('change',update));window.addEventListener('pageshow',update);update();
 </script>
 </body></html>
