@@ -4,9 +4,9 @@
 export const MAX_VIDEO=45_000_000;
 type Box={type:string,start:number,data:number,end:number};
 type Track={id:number,type:string,scale:number,width:number,height:number,codec:string,end:number,samples:number,bytes:number,defaultDuration:number,defaultSize:number};
-const bad=()=>{throw Error("Invalid or incomplete H.264/AAC MP4")};
-export function verifyMP4(bytes:Uint8Array,aspect:string){
- if(bytes.length<1024||bytes.length>MAX_VIDEO)bad();
+const bad=(reason="container_structure")=>{throw Error(reason)};
+export function verifyMP4(bytes:Uint8Array,aspect:string,minSeconds=10){
+ if(bytes.length<1024||bytes.length>MAX_VIDEO)bad("media_size");
  const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  const u=(p:number)=>{if(p<0||p+4>bytes.length)bad();return d.getUint32(p)};
  const u64=(p:number)=>{const x=u(p)*4294967296+u(p+4);if(!Number.isSafeInteger(x))bad();return x};
@@ -39,9 +39,9 @@ export function verifyMP4(bytes:Uint8Array,aspect:string){
   require(stsd,stsd.data,8);if(u(stsd.data+4)!==1)bad();
   const entry=boxes(stsd.data+8,stsd.end)[0];if(!entry)bad();
   const codec=entry.type;let width=0,height=0;
-  if(type==="vide"){if(!["avc1","avc3"].includes(codec))bad();require(entry,entry.data,28);width=d.getUint16(entry.data+24);height=d.getUint16(entry.data+26);
-    if(width<360||height<360||width>1920||height>1920|| (aspect==="portrait"?height<=width:width<=height))bad();
-  }else if(codec!=="mp4a")bad();
+  if(type==="vide"){if(!["avc1","avc3"].includes(codec))bad("video_codec");require(entry,entry.data,28);width=d.getUint16(entry.data+24);height=d.getUint16(entry.data+26);
+    if(width<360||height<360||width>1920||height>1920|| (aspect==="portrait"?height<=width:width<=height))bad("dimensions");
+  }else if(codec!=="mp4a")bad("audio_codec");
   const t:Track={id,type,scale,width,height,codec,end:0,samples:0,bytes:0,defaultDuration:0,defaultSize:0};
   const stts=find(st,"stts"),stsz=find(st,"stsz"),offsets=find(st,"stco")||find(st,"co64"),stsc=find(st,"stsc");
   if(stts){require(stts,stts.data,8);const n=u(stts.data+4);if(n>200000)bad();require(stts,stts.data+8,n*8);
@@ -105,6 +105,27 @@ export function verifyMP4(bytes:Uint8Array,aspect:string){
  }
  const video=[...tracks.values()].find(t=>t.type==="vide")!,audio=[...tracks.values()].find(t=>t.type==="soun")!;
  const seconds=video.end/video.scale,voiceSeconds=audio.end/audio.scale;
- if(!Number.isFinite(seconds)||seconds<10||seconds>545||voiceSeconds<seconds-3||voiceSeconds>seconds+3||video.samples/seconds<12||video.bytes<1024||audio.bytes<1024||video.bytes+audio.bytes>payload)bad();
+ if(!Number.isFinite(seconds)||seconds<minSeconds||seconds>545)bad("duration");
+ if(voiceSeconds<seconds-3||voiceSeconds>seconds+3)bad("audio_timing");
+ if(video.samples/seconds<12)bad("frame_rate");
+ if(video.bytes<1024||audio.bytes<1024||video.bytes+audio.bytes>payload)bad("media_payload");
  return {seconds:Math.round(seconds*1000)/1000,width:video.width,height:video.height,frames:video.samples,audioSeconds:voiceSeconds};
+}
+
+export const videoErrorMessages:Record<string,string>={
+ video_codec:"The browser encoded an incompatible video codec. Use H.264 (AVC).",
+ audio_codec:"The browser encoded incompatible audio. Use AAC audio.",
+ dimensions:"Video dimensions do not match the chosen format.",
+ duration:"The video duration is incomplete or exceeds the limit.",
+ duration_mismatch:"The video did not contain the full film at its expected duration.",
+ audio_timing:"Audio and video durations did not match.",
+ frame_rate:"The recording ran too slowly. Close other applications and retry.",
+ media_size:"The video is empty or exceeds the storage limit.",
+ size:"The video exceeds the storage limit.",
+ media_payload:"The MP4 did not contain complete audio and video samples.",
+ container_structure:"The MP4 structure is incomplete or unsupported."
+};
+export function explainVideoError(error:unknown){
+ const code=error instanceof Error?error.message:"";
+ return Object.prototype.hasOwnProperty.call(videoErrorMessages,code)?{code,message:videoErrorMessages[code]}:{code:"container_structure",message:videoErrorMessages.container_structure};
 }

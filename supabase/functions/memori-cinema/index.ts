@@ -1,6 +1,6 @@
 import {createClient} from "npm:@supabase/supabase-js@2.120.1";
 import {verify,digest,MAX_PHOTO} from "./validation.ts";
-import {verifyMP4,MAX_VIDEO} from "./mp4.ts";
+import {verifyMP4,MAX_VIDEO,explainVideoError} from "./mp4.ts";
 const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const service=createClient(url,secret,opts),auth=createClient(url,anon,opts);
@@ -86,12 +86,14 @@ Deno.serve(async req=>{
    if(raw.data.size>MAX_VIDEO)throw Error("size");
    b=new Uint8Array(await raw.data.arrayBuffer());meta=verifyMP4(b,job.aspect);
    const expected=Number(req.headers.get("x-memori-duration")||0);
-   if(expected>0&&Math.abs(meta.seconds-expected)>Math.max(3,expected*.035))throw Error("duration");
-  }catch{
+   if(expected>0&&Math.abs(meta.seconds-expected)>Math.max(3,expected*.035))throw Error("duration_mismatch");
+  }catch(error){
+   const diagnostic=explainVideoError(error);
+   console.warn("Memori video rejected: "+diagnostic.code);
    const removed=await service.storage.from(bucket).remove([job.key]);
    if(removed.error){await finish("retry");return reply({error:"Invalid video; cleanup could not finish. Retry verification."},503);}
    const failed=await finish("invalid");if(failed.error)return rpcError(failed.error);
-   return reply({error:"Video was incomplete or incompatible. Generate it again using a supported desktop browser.",status:"failed"},422);
+   return reply({error:diagnostic.message,code:diagnostic.code,status:"failed"},422);
   }
   const sha=await digest(b!);
   const done=await finish("ready",sha,b!.length,meta!.seconds);
