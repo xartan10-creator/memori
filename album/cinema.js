@@ -197,17 +197,19 @@ function cineTapePhoto(g,m,x,y,w,h,t){
   const lx=x+(w-dw)/2,ly=y+(h-dh)/2;
   g.save();g.shadowColor='rgba(4,2,1,.75)';g.shadowBlur=dw*.022;g.shadowOffsetX=dw*.006;g.shadowOffsetY=dw*.015;
   g.drawImage(im,lx,ly,dw,dh);g.shadowColor='transparent';
-  // Rotate the real reel photograph within the circular window, not an illustrated reel.
-  if(t>0&&!reducedAlbum()){
-    for(const [u,v,speed] of [[.283,.488,1.8],[.701,.488,1.25]]){
-      const cx=lx+u*dw,cy=ly+v*dh,rad=dh*.105;
-      g.save();g.beginPath();g.arc(cx,cy,rad,0,Math.PI*2);g.clip();g.translate(cx,cy);g.rotate(t*speed);g.drawImage(im,lx-cx,ly-cy,dw,dh);g.restore();
-    }
-  }
   const name=m.guest||'';
   fitTextA(g,name,lx+dw*.5,ly+dh*.193,dw*.78,dh*.112,5,'#3d352e','Caveat, cursive');
   fitTextA(g,A.name,lx+dw*.5,ly+dh*.281,dw*.78,dh*.046,4,'#76634d','Caveat, cursive');
   g.restore();
+}
+function cineTapeReels(g,x,y,w,h,t){
+  const im=CINE.tapeTexture;if(!im||t<=0||reducedAlbum())return;
+  const k=Math.min(w/im.naturalWidth,h/im.naturalHeight),dw=im.naturalWidth*k,dh=im.naturalHeight*k,lx=x+(w-dw)/2,ly=y+(h-dh)/2;
+  for(const [u,v,speed] of [[.283,.488,1.8],[.701,.488,1.25]]){
+    const cx=lx+u*dw,cy=ly+v*dh,rad=dh*.105,sr=rad/k;
+    g.save();g.beginPath();g.arc(cx,cy,rad,0,Math.PI*2);g.clip();g.translate(cx,cy);g.rotate(t*speed);
+    g.drawImage(im,u*im.naturalWidth-sr,v*im.naturalHeight-sr,sr*2,sr*2,-rad,-rad,rad*2,rad*2);g.restore();
+  }
 }
 function cineRealLetter(g,m,x,y,w,h,seed){
   const pw=w*.96,ph=h*.94,lx=x+(w-pw)/2,ly=y+(h-ph)/2,pad=pw*.113,ink='#2d3d4b',font='Caveat, "Segoe Print", cursive';
@@ -250,10 +252,11 @@ function cineSprite(o,detail){
 function cineDrawCard(g,o,p,t,opacity=1,active=false){
   if(p.w<3||p.h<3||opacity<=.001)return;
   g.save();g.globalAlpha*=opacity;g.translate(p.x,p.y);g.rotate(reducedAlbum()?0:p.rotation);
-  if(o.m.type==='tape'&&active&&t>=0){cineTapePhoto(g,o.m,-p.w/2,-p.h/2,p.w,p.h,Math.max(0,t-2.25));}
+  if(o.m.type==='tape'&&active&&t>=0&&!CINE.tapeTexture)drawTapeA(g,o.m,-p.w/2,-p.h/2,p.w,p.h,Math.max(0,t-2.25));
   else{
     const spr=cineSprite(o,Math.max(p.w,p.h)),sw=p.w*spr.canvas.width/spr.innerW,sh=p.h*spr.canvas.height/spr.innerH;
     g.drawImage(spr.canvas,-sw/2,-sh/2,sw,sh);
+    if(o.m.type==='tape'&&active)cineTapeReels(g,-p.w/2,-p.h/2,p.w,p.h,Math.max(0,t-2.25));
   }
   g.restore();
 }
@@ -286,7 +289,9 @@ function cineMosaic(photos,target){
       cineCrop(tg,m.albumImage,0,0,12,12);const d=tg.getImageData(0,0,12,12).data,avg=[0,0,0];
       for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)avg[j]+=d[i+j]/144;
       const tileImage=magicCanvas(cell,cell);cineCrop(tileImage.getContext('2d'),m.albumImage,0,0,cell,cell);
-      return {m,avg,used:0,image:tileImage};
+      let medium=null,large=null;
+      if(unique.length<=64){medium=magicCanvas(128,128);cineCrop(medium.getContext('2d'),m.albumImage,0,0,128,128);large=magicCanvas(320,320);cineCrop(large.getContext('2d'),m.albumImage,0,0,320,320);}
+      return {m,avg,used:0,image:tileImage,medium,large};
     });
     const distance=(i,t)=>{const j=i*4;return (rgb[j]-t.avg[0])**2+(rgb[j+1]-t.avg[1])**2+(rgb[j+2]-t.avg[2])**2};
     const picked=new Int32Array(N);picked.fill(-1);const reserved=new Map();
@@ -361,11 +366,12 @@ function cineDrawCloseTiles(g,m,b,w,h,t,alpha=1){
   const x0=Math.max(0,Math.floor(-b.x/tw)),x1=Math.min(m.cols-1,Math.floor((w-b.x)/tw));
   const y0=Math.max(0,Math.floor(-b.y/th)),y1=Math.min(m.rows-1,Math.floor((h-b.y)/th));
   const tone=.38*cineP(t,5.65,8.1);
-  g.save();g.globalAlpha*=alpha;
+  g.save();g.globalAlpha*=alpha;g.imageSmoothingQuality='medium';
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
     const i=y*m.cols+x,tile=m.tiles[m.picked[i]],px=b.x+x*tw,py=b.y+y*th;
     // Actual source photos at full detail, not enlarged 20px thumbnails.
-    cineCrop(g,tile.m.albumImage,px,py,tw+.4,th+.4);
+    const thumb=tw<140?tile.medium:tw<350?tile.large:null;
+    if(thumb)g.drawImage(thumb,px,py,tw+.4,th+.4);else cineCrop(g,tile.m.albumImage,px,py,tw+.4,th+.4);
     if(tone){const j=i*4;g.fillStyle='rgba('+m.rgb[j]+','+m.rgb[j+1]+','+m.rgb[j+2]+','+tone+')';g.fillRect(px,py,tw+.4,th+.4);}
   }
   g.restore();
@@ -389,7 +395,7 @@ function cineMosaicFrame(g,l,scene,w,h,t){
     cineBackground(g,w,h);
     const b=cineRevealLens(m,w,h,t,anchor),tw=b.w/m.cols;
     g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
-    const threshold=Math.max(30,Math.sqrt(w*h/240)),close=cineEase((tw-threshold*.72)/(threshold*.68));
+    const threshold=Math.max(40,Math.sqrt(w*h/130)),close=cineEase((tw-threshold*.78)/(threshold*.55));
     if(close<1) cineCropCanvas(g,m.canvas,b,w,h);
     if(close>0)cineDrawCloseTiles(g,m,b,w,h,t,close);
     const clarity=.24*cineP(t,7.9,9.6)+.76*cineP(t,9.15,11.4);
@@ -438,8 +444,10 @@ function drawCinemaAlbum(){
     const pending=A.scenes.find(q=>q.kind==='mosaic');
     if(pending&&A.cover&&pending.items.every(m=>m.albumImage)&&CINE.mosaicBuild!==A.epoch){
       const epoch=A.epoch;CINE.mosaicBuild=epoch;
-      const build=()=>{if(A.epoch===epoch)cineMosaic(pending.items,A.cover);};
-      if(window.requestIdleCallback)requestIdleCallback(build,{timeout:1200});else setTimeout(build,50);
+      const waiting=!A.started&&!$('albumBegin').disabled;
+      if(waiting){$('albumBegin').disabled=true;$('albumInfo').textContent=albumWords()[30];}
+      const build=()=>{if(A.epoch!==epoch)return;cineMosaic(pending.items,A.cover);if(waiting&&!A.started){$('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();}};
+      if(window.requestIdleCallback)requestIdleCallback(build,{timeout:500});else setTimeout(build,20);
     }
   }
   else if(s.kind==='empty')albumTitleA(g,albumWords()[36],w/2,h*.5,w*.84,Math.min(w,h)*.05);
