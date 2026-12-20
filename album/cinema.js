@@ -2,7 +2,7 @@
  * Sample-only direction: persistent world, continuously moving camera,
  * color-matched photo mosaic, and synchronized original instrumental demo cues.
  * No changes to the live-event backend, no third-party services. */
-const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1,tapeTexture:null,tapePending:false};
+const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1,tapeTexture:null,tapePending:false,tableDone:false,tapeDone:false,atlas:null,atlasBuild:-1,atlasBuilds:0,light:null,backdrop:null,lastDraw:0,lastControls:0,frameCost:0,frameGap:0,focusWarm:'',failedAtlas:null};
 const cineClamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const cineEase=x=>{x=cineClamp(x);return x*x*x*(x*(x*6-15)+10)};
 const cineMix=(a,b,t)=>a+(b-a)*t;
@@ -16,12 +16,8 @@ const CINE_LEX={
 };
 const cineWords=()=>CINE_LEX[$('lang').value]||CINE_LEX.en;
 function makeCinemaScenes(memories){
-  const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map(),photoCount=memories.filter(m=>m.type==='photo').length;
-  const maxGroup=photoCount>160?6:photoCount>20?5:4;
-  let pending=[];
-  function flush(){
-    while(pending.length){const items=pending.splice(0,maxGroup);out.push({kind:'page',mode:'photos',items,duration:Math.max(6.2,3.2+items.length*2.2)});}
-  }
+  const out=[{kind:'opening',duration:5.5}],groups=new Map(),moments=new Map();
+  const photoShot=(m,mode='photos')=>out.push({kind:'page',mode,items:[m],duration:4.8});
   memories.forEach((m,i)=>{
     if(!['photo','note','tape'].includes(m.type))return;
     if(m.type==='photo'&&m.momentKey){if(!moments.has(m.momentKey))moments.set(m.momentKey,[]);moments.get(m.momentKey).push(m);return;}
@@ -29,17 +25,15 @@ function makeCinemaScenes(memories){
   });
   for(const list of groups.values()){
     const photos=list.filter(m=>m.type==='photo'),notes=list.filter(m=>m.type==='note'),tapes=list.filter(m=>m.type==='tape');
-    if(tapes.length){flush();for(const tape of tapes){
-      const items=[tape];if(photos.length)items.push(photos.shift());
-      // A genuinely short letter can stay with its guest's recording; long letters get their own focus.
+    for(const tape of tapes){
+      const items=[tape];
       if(notes.length&&String(notes[0].data).length<=96&&(Number(tape.duration)||60)>=6)items.push(notes.shift());
-      out.push({kind:'tape',mode:items.length>1?'living':'voice',items,duration:Math.max(4,Number(tape.duration)||60)+3.5});
-    }}
-    for(const photo of photos){pending.push(photo);if(pending.length>=maxGroup)flush();}
-    for(const note of notes){flush();out.push({kind:'page',mode:'letter',items:[note],duration:Math.max(7.5,Math.ceil(String(note.data).trim().split(/\s+/).length/2.4)+3.5)});}
+      out.push({kind:'tape',mode:items.length>1||photos.length?'living':'voice',items,duration:Math.max(4,Number(tape.duration)||60)+3.5});
+    }
+    for(const photo of photos)photoShot(photo);
+    for(const note of notes)out.push({kind:'page',mode:'letter',items:[note],duration:Math.max(7.5,Math.ceil(String(note.data).trim().split(/\s+/).length/2.4)+3.5)});
   }
-  flush();
-  for(const list of moments.values())while(list.length){const items=list.splice(0,maxGroup);out.push({kind:'page',mode:items.length>1?'moment':'photos',items,duration:8.5});}
+  for(const list of moments.values())for(const photo of list)photoShot(photo,list.length>1?'moment':'photos');
   const photos=memories.filter(m=>m.type==='photo');
   if(out.length>1)out.push({kind:'mosaic',mode:photos.length>=8?'mosaic':'keepsake',items:photos,duration:18});
   else out.push({kind:'empty',duration:4});
@@ -56,7 +50,7 @@ function cineRatio(m){
 const cineRand=(n)=>{const x=Math.sin(n*91.73+37.92)*43758.5453;return x-Math.floor(x);};
 function cineLayout(w,h){
   const ratio=w/h,wide=ratio>=1,key=[A.epoch,ratio.toFixed(3),A.scenes.length].join(':');
-  if(CINE.layout?.key===key)return CINE.layout;
+  if(CINE.layout?.epoch===A.epoch&&CINE.layout.wide===wide&&Math.abs(CINE.layout.ratio-ratio)/CINE.layout.ratio<.095&&CINE.layout.sceneCount===A.scenes.length&&CINE.layout.reduced===reducedAlbum())return CINE.layout;
   const min=Math.min(w,h),vw=w/min*1000,vh=h/min*1000;
   const gallery=A.scenes.map((s,i)=>({s,i})).filter(x=>['page','tape'].includes(x.s.kind));
   const groups=[],objects=[];
@@ -110,9 +104,16 @@ function cineLayout(w,h){
     const members=objects.filter(o=>o.scene===i),photoOnly=members.every(o=>o.m.type==='photo');
     const points=members.map(o=>{
       const b=cineBounds([o]);
-      const z=photoOnly?cineClamp(1000/Math.sqrt(o.w*o.h)*.39,.98,1.25):
+      const z=photoOnly?Math.min(2.80,vw*(wide?.71:.78)/(b.r-b.l),vh*.73/(b.b-b.t)):
         Math.min(1.87,vw*.77/(b.r-b.l),vh*.66/(b.b-b.t));
-      return frame(o,z,0,0,photoOnly?null:b);
+      // Center the photo itself instead of privileging neighbouring prints.
+      if(photoOnly){
+        const zoom=z*.96,safe=frame(o,zoom,0,0,b);
+        // Keep the print prominent while looking slightly inward from
+        // the outer edge of the table, instead of showing bare wood.
+        return {x:cineClamp(safe.x,o.x-vw/zoom*.065,o.x+vw/zoom*.065),y:cineClamp(safe.y,o.y-vh/zoom*.105,o.y+vh/zoom*.105),z:zoom};
+      }
+      return frame(o,z,0,0,b);
     });
     // Keep a tape (and its associated letter) in view while its voice plays.
     if(s.kind==='tape'){
@@ -121,13 +122,15 @@ function cineLayout(w,h){
       const tapeZoom=Math.min(1.48,vw*.72/(fb.r-fb.l),vh*.65/(fb.b-fb.t));
       points.splice(0,points.length,p,frame(focus,tapeZoom,10,-8,fb));
     }else if(members.length===1){
-      const p=points[0];points.push(frame(members[0],p.z*1.035,10,-13,photoOnly?null:cineBounds(members)));
+      const p=points[0];
+      if(photoOnly)points.push({x:p.x+3,y:p.y-4,z:p.z*1.045});
+      else points.push(frame(members[0],p.z*1.035,10,-13,cineBounds(members)));
     }
     groups.push({i,start:points[0],end:points.at(-1),points,members,mode:s.mode});
   }
   const overview={x:(bounds.l+bounds.r)/2,y:(bounds.t+bounds.b)/2,z:Math.min(vw*.97/Math.max(1,bw),vh*.92/Math.max(1,bh),1.22)};
   const drawOrder=objects.slice().sort((a,b)=>a.zOrder-b.zOrder||a.ordinal-b.ordinal);
-  const layout={key,vw,vh,wide,groups,objects,drawOrder,overview,byIndex:new Map(groups.map(g=>[g.i,g]))};
+  const layout={key,epoch:A.epoch,ratio,sceneCount:A.scenes.length,reduced:reducedAlbum(),vw,vh,wide,groups,objects,drawOrder,overview,byIndex:new Map(groups.map(g=>[g.i,g]))};
   CINE.layout=layout;return layout;
 }
 function cineBounds(objects){
@@ -138,13 +141,19 @@ function cineBounds(objects){
   });
   return {l:Math.min(...bounds.map(o=>o.l)),r:Math.max(...bounds.map(o=>o.r)),t:Math.min(...bounds.map(o=>o.t)),b:Math.max(...bounds.map(o=>o.b))};
 }
+function cineTravel(group,prior,duration){
+  const photo=group.members.length===1&&group.members[0].m.type==='photo';
+  return photo?Math.min(2.1,Math.max(1.3,Math.hypot(group.start.x-prior.x,group.start.y-prior.y)/480)):Math.min(2.25,duration*.32);
+}
 function cineCamera(layout,index,t){
   const group=layout.byIndex.get(index);
   if(!group)return layout.groups[0]?.start||layout.overview;
   const n=layout.groups.indexOf(group),prior=n>0?layout.groups[n-1].end:group.start;
   if(reducedAlbum())return group.start;
-  const dur=A.scenes[index].duration,travel=Math.min(2.25,dur*.32);
+  const scene=A.scenes[index],dur=scene.duration,singlePhoto=group.members.length===1&&group.members[0].m.type==='photo';
+  const travel=cineTravel(group,prior,dur);
   if(t<travel)return cineInter(prior,group.start,cineEase(t/travel));
+  if(singlePhoto)return cineInter(group.start,group.end,cineEase((t-travel)/Math.max(.1,dur-travel)));
   // Slide past each print in the same world. Curved Catmull-Rom tracking
   // makes each shot a continuous camera movement, rather than stop/start cuts.
   const points=group.points,p=cineEase((t-travel)/Math.max(.1,dur-travel))*(points.length-1);
@@ -157,11 +166,18 @@ function cineProject(o,cam,w,h){
   return {x:w/2+(o.x-cam.x)*k,y:h/2+(o.y-cam.y)*k,w:o.w*k,h:o.h*k,rotation:o.rotation};
 }
 function cineBackground(g,w,h){
-  g.fillStyle='#080809';g.fillRect(0,0,w,h);
-  // Opening and credits retain the dramatic black atmosphere.
-  const grad=g.createRadialGradient(w*.48,h*.45,0,w*.48,h*.45,Math.hypot(w,h)*.60);
-  grad.addColorStop(0,'#141313');grad.addColorStop(.65,'#09090a');grad.addColorStop(1,'#030304');
-  g.fillStyle=grad;g.fillRect(0,0,w,h);
+  const ratio=w/h;
+  if(!CINE.backdrop||Math.abs(CINE.backdrop.ratio-ratio)>.008){
+    const c=magicCanvas(Math.min(384,Math.round(384*ratio)),Math.min(384,Math.round(384/ratio))),ctx=c.getContext('2d');
+    // Keep the exact composition ratio, even for narrow screens.
+    c.width=ratio>=1?384:Math.round(384*ratio);c.height=ratio>=1?Math.round(384/ratio):384;
+    const u=c.width,v=c.height;
+    ctx.fillStyle='#080809';ctx.fillRect(0,0,u,v);
+    const grad=ctx.createRadialGradient(u*.48,v*.45,0,u*.48,v*.45,Math.hypot(u,v)*.60);
+    grad.addColorStop(0,'#141313');grad.addColorStop(.65,'#09090a');grad.addColorStop(1,'#030304');
+    ctx.fillStyle=grad;ctx.fillRect(0,0,u,v);CINE.backdrop={ratio,canvas:c};
+  }
+  g.drawImage(CINE.backdrop.canvas,0,0,w,h);
 }
 // The wood is anchored to the same world coordinates as the memories, not the screen.
 function cineLoadTable(){
@@ -174,10 +190,10 @@ function cineLoadTable(){
     for(let y=0;y<2;y++)for(let x=0;x<2;x++){
       g.save();g.translate((x+x%2)*tw,(y+y%2)*th);g.scale(x?-1:1,y?-1:1);g.drawImage(im,0,0,tw,th);g.restore();
     }
-    CINE.table={tile,unit:2400/tw};CINE.patterns=new WeakMap();
+    CINE.table={tile,unit:2400/tw};CINE.tableDone=true;CINE.patterns=new WeakMap();if(!A.started)cineReleaseAtlas();
     if(document.body.classList.contains('cinema-album')&&!A.playing)drawAlbum();
   };
-  im.onerror=()=>{CINE.tablePending=false;};
+  im.onerror=()=>{CINE.tablePending=false;CINE.tableDone=true;};
   im.src='album/cinema-table.jpg?v=1';
 }
 function cineTable(g,w,h,cam,alpha=1){
@@ -205,8 +221,8 @@ function cineTable(g,w,h,cam,alpha=1){
 function cineLoadTape(){
   if(CINE.tapeTexture||CINE.tapePending)return;
   CINE.tapePending=true;const im=new Image();
-  im.onload=()=>{CINE.tapeTexture=im;CINE.sprites.clear();CINE.pixels=0;if(document.body.classList.contains('cinema-album')&&!A.playing)drawAlbum();};
-  im.onerror=()=>{CINE.tapePending=false;};im.src='album/cinema-cassette.webp?v=1';
+  im.onload=()=>{CINE.tapeTexture=im;CINE.tapeDone=true;cineClearSprites();if(!A.started)cineReleaseAtlas();if(document.body.classList.contains('cinema-album')&&!A.playing)drawAlbum();};
+  im.onerror=()=>{CINE.tapePending=false;CINE.tapeDone=true;};im.src='album/cinema-cassette.webp?v=1';
 }
 function cineTapePhoto(g,m,x,y,w,h,t){
   const im=CINE.tapeTexture;
@@ -246,8 +262,16 @@ function cineRealLetter(g,m,x,y,w,h,seed){
   fitTextA(g,m.guest,lx+pw*.59,first+lines.length*z*1.33+z*.46,pw*.67,z*1.02,5,ink,'Marck Script, Caveat, cursive');
   g.restore();
 }
-function cineSprite(o,detail){
-  const level=detail<150?160:detail<360?360:760,key=[o.ordinal,o.w.toFixed(0),o.h.toFixed(0),level].join(':');
+function cineClearSprites(){
+  for(const entry of CINE.sprites.values()){entry.canvas.width=1;entry.canvas.height=1;}
+  CINE.sprites.clear();CINE.pixels=0;
+}
+function cineReleaseAtlas(){
+  if(CINE.atlas?.canvas){CINE.atlas.canvas.width=1;CINE.atlas.canvas.height=1;}
+  CINE.atlas=null;
+}
+function cineSprite(o,detail,fixed=false){
+  const level=fixed?detail:detail<150?160:detail<360?360:760,key=[o.ordinal,o.w.toFixed(0),o.h.toFixed(0),level].join(':');
   if(CINE.sprites.has(key)){const entry=CINE.sprites.get(key);CINE.sprites.delete(key);CINE.sprites.set(key,entry);return entry;}
   const border=.075,scale=level/Math.max(o.w,o.h),w=Math.max(4,Math.round(o.w*scale)),h=Math.max(4,Math.round(o.h*scale)),pad=Math.max(4,Math.round(Math.max(w,h)*border));
   const c=magicCanvas(w+pad*2,h+pad*2),g=c.getContext('2d'),m=o.m;
@@ -264,7 +288,7 @@ function cineSprite(o,detail){
     cineRealLetter(g,m,pad,pad,w,h,o.ordinal);
   }else cineTapePhoto(g,m,pad,pad,w,h,0);
   const pixels=c.width*c.height;const entry={canvas:c,pixels,innerW:w,innerH:h};CINE.sprites.set(key,entry);CINE.pixels+=pixels;
-  while(CINE.pixels>7e6&&CINE.sprites.size>1){const k=CINE.sprites.keys().next().value;CINE.pixels-=CINE.sprites.get(k).pixels;CINE.sprites.delete(k);}
+  while(CINE.pixels>(CINE.atlas?2.8e6:7e6)&&CINE.sprites.size>1){const k=CINE.sprites.keys().next().value;const old=CINE.sprites.get(k);CINE.pixels-=old.pixels;old.canvas.width=1;old.canvas.height=1;CINE.sprites.delete(k);}
   return entry;
 }
 function cineDrawCard(g,o,p,t,opacity=1,active=false){
@@ -286,11 +310,111 @@ function cineEnvelope(g,o,p,alpha){
   g.strokeStyle='#67503364';g.lineWidth=Math.max(.5,w*.004);g.beginPath();g.moveTo(x,y+h);g.lineTo(0,y+h*.34);g.lineTo(x+w,y+h);g.stroke();
   g.fillStyle='#bda17a';g.beginPath();g.moveTo(x,y);g.lineTo(x+w,y);g.lineTo(0,y+h*.58);g.closePath();g.fill();g.stroke();g.restore();
 }
-function cineLight(g,w,h,alpha){
-  g.save();g.globalAlpha*=alpha;
-  const light=g.createRadialGradient(w*.49,h*.46,Math.min(w,h)*.15,w*.49,h*.46,Math.hypot(w,h)*.56);
-  light.addColorStop(0,'rgba(34,21,9,0)');light.addColorStop(.42,'rgba(39,24,12,.13)');light.addColorStop(.78,'rgba(18,12,8,.39)');light.addColorStop(1,'rgba(6,4,3,.65)');
-  g.fillStyle=light;g.fillRect(0,0,w,h);g.restore();
+function cineLight(g,w,h,alpha=1){
+  const ratio=w/h;
+  if(!CINE.light||Math.abs(CINE.light.ratio-ratio)>.008){
+    const u=ratio>=1?384:Math.round(384*ratio),v=ratio>=1?Math.round(384/ratio):384;
+    const c=magicCanvas(u,v),ctx=c.getContext('2d');
+    const light=ctx.createRadialGradient(u*.49,v*.46,Math.min(u,v)*.15,u*.49,v*.46,Math.hypot(u,v)*.56);
+    light.addColorStop(0,'rgba(34,21,9,0)');light.addColorStop(.42,'rgba(39,24,12,.13)');light.addColorStop(.78,'rgba(18,12,8,.39)');light.addColorStop(1,'rgba(6,4,3,.65)');
+    ctx.fillStyle=light;ctx.fillRect(0,0,u,v);CINE.light={ratio,canvas:c};
+  }
+  g.save();g.globalAlpha*=alpha;g.drawImage(CINE.light.canvas,0,0,w,h);g.restore();
+}
+// Build an opaque, resolution-bounded world image BEFORE playback. Each
+// frame only crops/scales that static surface, rather than painting 53
+// rotated cards, paper fibres, shadows, repeated wood and gradients again.
+function cineBuildAtlas(l){
+  if(CINE.atlas?.layout===l)return CINE.atlas;
+  if(CINE.failedAtlas===l)return null;
+  cineReleaseAtlas();
+  if(!l.objects.length)return null;
+  const b=cineBounds(l.objects),poses=[l.overview,...l.groups.flatMap(q=>q.points)];
+  let x0=b.l-150,x1=b.r+150,y0=b.t-150,y1=b.b+150;
+  for(const cam of poses){
+    x0=Math.min(x0,cam.x-l.vw/(2*cam.z)-65);x1=Math.max(x1,cam.x+l.vw/(2*cam.z)+65);
+    y0=Math.min(y0,cam.y-l.vh/(2*cam.z)-65);y1=Math.max(y1,cam.y+l.vh/(2*cam.z)+65);
+  }
+  const ww=x1-x0,hh=y1-y0,scale=Math.min(1.45,Math.sqrt(6.4e6/(ww*hh)),4000/Math.max(ww,hh));
+  let c;
+  try{
+    c=magicCanvas(Math.ceil(ww*scale),Math.ceil(hh*scale));const g=c.getContext('2d',{alpha:false});
+    if(!g)throw Error('Canvas unavailable');
+    g.fillStyle='#30241f';g.fillRect(0,0,c.width,c.height);
+    if(CINE.table){
+      const unit=CINE.table.unit,pat=g.createPattern(CINE.table.tile,'repeat');
+      if(pat){
+        g.save();g.translate(-x0*scale,-y0*scale);g.scale(unit*scale,unit*scale);
+        g.fillStyle=pat;g.fillRect(x0/unit-2,y0/unit-2,ww/unit+4,hh/unit+4);g.restore();
+      }
+    }
+    g.fillStyle='rgba(23,14,9,.16)';g.fillRect(0,0,c.width,c.height);
+    for(const o of l.drawOrder){
+      const p={x:(o.x-x0)*scale,y:(o.y-y0)*scale,w:o.w*scale,h:o.h*scale,rotation:o.rotation};
+      if(o.envelope)cineEnvelope(g,o,p,1);
+      cineDrawCard(g,o,p,-1,1,false);
+    }
+    // A lightweight readback confirms the backing surface actually exists.
+    // No readbacks occur during playback.
+    g.getImageData(0,0,1,1);
+    CINE.atlas={layout:l,canvas:c,x:x0,y:y0,scale,w:c.width/scale,h:c.height/scale};
+    CINE.atlasBuilds++;return CINE.atlas;
+  }catch(e){if(c){c.width=1;c.height=1;}CINE.failedAtlas=l;return null;}
+  finally{cineClearSprites();}
+}
+function cinePhotoAt(l,index){
+  const q=l.byIndex.get(index);return q?.members.length===1&&q.members[0].m.type==='photo'?q.members[0]:null;
+}
+function cineFocusLevel(l){return l.wide?640:480;}
+function cineWarmFocus(l,index,immediate=false){
+  const key=l.key+':'+index;if(CINE.focusWarm===key)return;
+  CINE.focusWarm=key;
+  const warm=()=>{
+    if(CINE.layout!==l||A.epoch!==l.epoch||CINE.focusWarm!==key)return;
+    const upcoming=l.groups.filter(q=>q.i>=index&&cinePhotoAt(l,q.i)).slice(0,3);
+    for(const q of upcoming)cineSprite(q.members[0],cineFocusLevel(l),true);
+    if(CINE.mosaic?.ok){const anchor=cineRevealAnchor(l,CINE.mosaic);if(anchor)cineSprite(anchor.o,cineFocusLevel(l),true);}
+  };
+  if(immediate)warm();else if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:700});else setTimeout(warm,80);
+}
+function cineLift(g,l,o,cam,w,h,amount){
+  if(!o||amount<.002)return;
+  const p=cineProject(o,cam,w,h),spr=cineSprite(o,cineFocusLevel(l),true);
+  // Seconds of sustained, readable focus. A tiny lift makes the entire
+  // original print visible above the neighbouring memories, then settles
+  // back in the exact same position. No flying panels or abrupt cuts.
+  const scale=1+.028*amount,sw=p.w*spr.canvas.width/spr.innerW*scale,sh=p.h*spr.canvas.height/spr.innerH*scale;
+  g.save();g.globalAlpha*=amount;g.translate(p.x,p.y-3*amount);g.rotate(reducedAlbum()?0:p.rotation);
+  g.drawImage(spr.canvas,-sw/2,-sh/2,sw,sh);g.restore();
+}
+function cineRenderTable(g,l,cam,w,h,index,t,alpha=1){
+  if(alpha<.001)return;
+  const a=cineBuildAtlas(l);
+  if(!a){
+    cineTable(g,w,h,cam,alpha);cineDrawWall(g,l,cam,w,h,index,t,alpha);return;
+  }
+  const k=Math.min(w,h)/1000*cam.z,b={x:w/2+(a.x-cam.x)*k,y:h/2+(a.y-cam.y)*k,w:a.w*k,h:a.h*k};
+  g.save();g.globalAlpha*=alpha;g.imageSmoothingEnabled=true;g.imageSmoothingQuality='low';
+  if(b.x>0||b.y>0||b.x+b.w<w||b.y+b.h<h){g.fillStyle='#30241f';g.fillRect(0,0,w,h);}
+  cineCropCanvas(g,a.canvas,b,w,h);
+  const q=l.byIndex.get(index),priorGroup=l.byIndex.get(index-1),prior=priorGroup?.end||q?.start;
+  const photo=cinePhotoAt(l,index),previous=cinePhotoAt(l,index-1);
+  if(previous&&!reducedAlbum())cineLift(g,l,previous,cam,w,h,1-cineP(t,0,.82));
+  if(photo){
+    const travel=cineTravel(q,prior,A.scenes[index].duration);
+    cineLift(g,l,photo,cam,w,h,cineP(t,travel*.50,travel+.26));
+  }
+  if(A.scenes[index]?.kind==='mosaic'&&CINE.mosaic?.ok&&t>=3.05){
+    const anchor=cineRevealAnchor(l,CINE.mosaic);
+    if(anchor)cineLift(g,l,anchor.o,cam,w,h,cineP(t,3.05,4.35));
+  }
+  // Tapes remain physical objects: only the two moving reels are drawn live.
+  const group=l.byIndex.get(index);
+  if(t>2.25&&group&&CINE.tapeTexture){
+    const o=group.members.find(o=>o.m.type==='tape');
+    if(o){const p=cineProject(o,cam,w,h);g.save();g.translate(p.x,p.y);g.rotate(reducedAlbum()?0:p.rotation);cineTapeReels(g,-p.w/2,-p.h/2,p.w,p.h,t-2.25);g.restore();}
+  }
+  g.restore();cineLight(g,w,h,alpha);
 }
 function cineDrawWall(g,l,cam,w,h,index,t,alpha=1){
   // A real table is already laid out; the travelling camera discovers the memories.
@@ -414,13 +538,13 @@ function cineMosaicFrame(g,l,scene,w,h,t){
   const m=cineMosaic(scene.items,A.cover),last=l.groups.at(-1)?.end||l.overview;
   if(!m.ok){
     const cam=cineInter(last,l.overview,cineP(t,0,4.35));
-    cineTable(g,w,h,cam);cineDrawWall(g,l,cam,w,h,A.index,10);
+    cineRenderTable(g,l,cam,w,h,A.index,t);
     g.save();g.globalAlpha*=cineP(t,14.3,15.5);cineNames(g,w,h,.90);g.restore();return;
   }
   const anchor=cineRevealAnchor(l,m),optical=reducedAlbum()?1:cineP(t,4.52,5.60);
   if(optical<1){
     const cam=cineRevealCamera(l,m,w,h,t);
-    cineTable(g,w,h,cam);cineDrawWall(g,l,cam,w,h,A.index,10);
+    cineRenderTable(g,l,cam,w,h,A.index,t);
   }
   if(optical>.001){
     g.save();g.globalAlpha*=optical;
@@ -428,7 +552,7 @@ function cineMosaicFrame(g,l,scene,w,h,t){
     // The crescendo lands precisely as the full portrait resolves at 11.4s.
     cineBackground(g,w,h);
     const b=cineRevealLens(m,w,h,t,anchor),tw=b.w/m.cols;
-    g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+    g.imageSmoothingEnabled=true;g.imageSmoothingQuality=A.export?'high':'medium';
     const threshold=Math.max(40,Math.sqrt(w*h/130)),close=cineEase((tw-threshold*.78)/(threshold*.55));
     if(close<1) cineCropCanvas(g,m.canvas,b,w,h);
     if(close>0)cineDrawCloseTiles(g,m,b,w,h,t,close);
@@ -464,24 +588,30 @@ function cineEnding(g,l,w,h,t){
 }
 function drawCinemaAlbum(){
   const c=$('albumCanvas'),g=c.getContext('2d');if(!g||!A.scenes.length)return;
-  if(CINE.epoch!==A.epoch){CINE.epoch=A.epoch;CINE.layout=null;CINE.mosaic=null;CINE.sprites.clear();CINE.pixels=0;CINE.slow=0;CINE.qualityDrops=0;}
+  if(CINE.epoch!==A.epoch){CINE.epoch=A.epoch;CINE.layout=null;CINE.mosaic=null;cineReleaseAtlas();cineClearSprites();CINE.slow=0;CINE.qualityDrops=0;CINE.lastDraw=0;CINE.lastControls=0;CINE.frameGap=0;CINE.frameCost=0;CINE.focusWarm='';CINE.failedAtlas=null;}
   const w=c.width,h=c.height,s=A.scenes[A.index],t=A.elapsed;
   if(!s)return;
-  g.save();g.globalAlpha=1;cineBackground(g,w,h);
+  g.save();g.globalAlpha=1;if(!['page','tape'].includes(s.kind))cineBackground(g,w,h);
   if(s.kind==='opening'){
     if(A.started){
       const l=cineLayout(w,h);
-      if(l.groups.length){const alpha=cineP(t,3.9,5.5);cineTable(g,w,h,l.groups[0].start,alpha);cineDrawWall(g,l,l.groups[0].start,w,h,-1,0,alpha);}
+      if(A.export&&CINE.atlas?.layout!==l){cineBuildAtlas(l);cineWarmFocus(l,0,true);}
+      if(l.groups.length){const alpha=cineP(t,3.9,5.5);cineRenderTable(g,l,l.groups[0].start,w,h,-1,0,alpha);}
     }
     cineOpening(g,w,h,t);
-    // Compute the mosaic before the reveal so the pullback does not hitch on a slower phone.
-    const pending=A.scenes.find(q=>q.kind==='mosaic');
-    if(pending&&A.cover&&pending.items.every(m=>m.albumImage)&&CINE.mosaicBuild!==A.epoch){
-      const epoch=A.epoch;CINE.mosaicBuild=epoch;
-      const waiting=!A.started&&!$('albumBegin').disabled;
-      if(waiting){$('albumBegin').disabled=true;$('albumInfo').textContent=albumWords()[30];}
-      const build=()=>{if(A.epoch!==epoch)return;cineMosaic(pending.items,A.cover);if(waiting&&!A.started){$('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();}};
-      if(window.requestIdleCallback)requestIdleCallback(build,{timeout:500});else setTimeout(build,20);
+    if(!A.started&&!$('albumBegin').disabled&&CINE.atlasBuild!==A.epoch){
+      const epoch=A.epoch,deadline=performance.now()+8000;CINE.atlasBuild=epoch;$('albumBegin').disabled=true;$('albumInfo').textContent=albumWords()[30];
+      const build=()=>{
+        if(A.epoch!==epoch||A.started)return;
+        if((!CINE.tableDone||!CINE.tapeDone)&&performance.now()<deadline){setTimeout(build,40);return;}
+        // The loading view is a safe place for static compositing, not the animation.
+        const pending=A.scenes.find(q=>q.kind==='mosaic');
+        if(pending&&A.cover)cineMosaic(pending.items,A.cover);
+        const c=$('albumCanvas'),l=cineLayout(c.width,c.height);cineBuildAtlas(l);cineWarmFocus(l,0,true);
+        if(A.epoch!==epoch)return;
+        $('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();
+      };
+      setTimeout(build,30);
     }
   }
   else if(s.kind==='empty')albumTitleA(g,albumWords()[36],w/2,h*.5,w*.84,Math.min(w,h)*.05);
@@ -490,7 +620,7 @@ function drawCinemaAlbum(){
     if(s.kind==='mosaic')cineMosaicFrame(g,l,s,w,h,t);
     else if(s.kind==='ending')cineEnding(g,l,w,h,t);
     else{
-      const cam=cineCamera(l,A.index,t);cineTable(g,w,h,cam);cineDrawWall(g,l,cam,w,h,A.index,t);
+      const cam=cineCamera(l,A.index,t);cineRenderTable(g,l,cam,w,h,A.index,t);cineWarmFocus(l,A.index);
       if(s.mode==='moment'){
         g.save();g.globalAlpha=cineP(t,2.2,3.1)*(1-cineP(t,s.duration-.9,s.duration));fitTextA(g,cineWords().moment,w/2,h*.93,w*.84,Math.min(w,h)*.027,12,'#d2bd9d','Georgia');g.restore();
       }
@@ -549,13 +679,26 @@ function cineTick(now){
   while(A.elapsed>=A.scenes[A.index].duration){
     const d=A.scenes[A.index].duration;
     if(A.index>=A.scenes.length-1){A.elapsed=d;drawAlbum();if(A.export){finishAlbumExport();return;}pauseAlbum();revealControls();return;}
-    A.elapsed-=d;A.index++;albumAccessible();startAlbumVoice(A.scenes[A.index],A.elapsed);
+    A.elapsed-=d;A.index++;CINE.lastControls=-Infinity;albumAccessible();startAlbumVoice(A.scenes[A.index],A.elapsed);
   }
-  const start=performance.now();drawAlbum();updateAlbumControls();
-  if(A.export)$('exportStatus').textContent=albumWords()[31]+' '+Math.round(parseFloat($('albumProgressFill').style.width)||0)+'%';
-  else if(!reducedAlbum()){
-    const render=performance.now()-start;CINE.slow=render>25?CINE.slow+1:Math.max(0,CINE.slow-2);
-    if(CINE.slow>45&&CINE.qualityDrops<2){const c=$('albumCanvas');if(Math.min(c.width,c.height)>480){c.width=Math.round(c.width*.85);c.height=Math.round(c.height*.85);CINE.qualityDrops++;}CINE.slow=0;}
+  // 120Hz devices need not paint this film 120 times per second. Update
+  // controls at 8Hz (rather than doing DOM/layout work on every frame).
+  if(!CINE.lastDraw||now-CINE.lastDraw>=15||A.export){
+    const gap=CINE.lastDraw?now-CINE.lastDraw:16.7;CINE.lastDraw=now;
+    const start=performance.now();drawAlbum();const cost=performance.now()-start;
+    if(now-CINE.lastControls>=125){CINE.lastControls=now;updateAlbumControls();if(A.export)$('exportStatus').textContent=albumWords()[31]+' '+Math.round(parseFloat($('albumProgressFill').style.width)||0)+'%';}
+    if(!A.export&&!reducedAlbum()){
+      CINE.frameCost=CINE.frameCost*.92+cost*.08;CINE.frameGap=CINE.frameGap*.92+Math.min(100,gap)*.08;
+      CINE.slow=CINE.frameCost>11||CINE.frameGap>25?CINE.slow+1:Math.max(0,CINE.slow-2);
+      if(CINE.slow>60&&CINE.qualityDrops<2){
+        const c=$('albumCanvas'),stage=$('albumStage'),floor=Math.min(stage.clientWidth,stage.clientHeight)*.90;
+        if(Math.min(c.width,c.height)>floor*1.1){
+          const scale=Math.max(.82,floor/Math.min(c.width,c.height));
+          c.width=Math.round(c.width*scale);c.height=Math.round(c.height*scale);CINE.qualityDrops++;CINE.lastDraw=0;
+        }
+        CINE.slow=0;
+      }
+    }
   }
   A.raf=requestAnimationFrame(cineTick);
 }
@@ -597,11 +740,25 @@ function activateCinemaAlbum(){
   sampleMemories=cineSamples;
   makeAlbumScenes=makeCinemaScenes;drawAlbum=drawCinemaAlbum;albumTick=cineTick;startAlbumVoice=cineStartVoice;
   startAlbumMusic=()=>{clearInterval(A.musicTimer);cineSyncMusic(true);};
+  window.removeEventListener('resize',resizeAlbum);
+  resizeAlbum=function(){
+    if(!document.body.classList.contains('inAlbum')||A.export)return;
+    const c=$('albumCanvas'),stage=$('albumStage'),w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight),mobile=Math.min(w,h)<600;
+    const scale=Math.min(mobile?1.25:1.5,window.devicePixelRatio||1,Math.sqrt((mobile?780000:1700000)/(w*h)),1920/Math.max(w,h));
+    const nw=Math.max(1,Math.round(w*scale)),nh=Math.max(1,Math.round(h*scale));
+    if(c.width!==nw||c.height!==nh){c.width=nw;c.height=nh;}
+    if(!A.started&&CINE.atlasBuild===A.epoch&&!$('albumBegin').disabled){
+      const l=cineLayout(nw,nh);if(CINE.atlas?.layout!==l){cineBuildAtlas(l);cineWarmFocus(l,0,true);}
+    }
+    drawAlbum();
+  };
+  let cineResizeTimer=0;
+  window.addEventListener('resize',()=>{clearTimeout(cineResizeTimer);if(A.playing)cineResizeTimer=setTimeout(resizeAlbum,150);else resizeAlbum();});
   const pause=pauseAlbum,stop=stopAlbum,finish=finishAlbumExport,abort=abortExport;
-  pauseAlbum=function(){cineStopMusic();pause();};
-  stopAlbum=function(){cineStopMusic();stop();};
+  pauseAlbum=function(){cineStopMusic();CINE.lastDraw=0;CINE.lastControls=0;pause();};
+  stopAlbum=function(){cineStopMusic();stop();cineReleaseAtlas();cineClearSprites();};
   finishAlbumExport=function(){cineStopMusic();finish();};
   abortExport=function(e){cineStopMusic();abort(e);};
-  albumStep=function(d){if(!A.started||A.export)return;goAlbum(A.index+d);if(!A.playing){A.elapsed=Math.min(A.scenes[A.index].duration-.15,A.scenes[A.index].kind==='mosaic'?11.4:3.5);drawAlbum();updateAlbumControls();}else cineSyncMusic(true);revealControls();};
+  albumStep=function(d){if(!A.started||A.export)return;goAlbum(A.index+d);if(!A.playing){A.elapsed=Math.min(A.scenes[A.index].duration-.15,A.scenes[A.index].kind==='mosaic'?11.4:3.4);drawAlbum();updateAlbumControls();}else cineSyncMusic(true);revealControls();};
   cinePrefetch();cineLoadTable();cineLoadTape();
 }
