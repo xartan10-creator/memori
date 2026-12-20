@@ -2,7 +2,7 @@
  * Sample-only direction: persistent world, continuously moving camera,
  * color-matched photo mosaic, and synchronized original instrumental demo cues.
  * No changes to the live-event backend, no third-party services. */
-const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0};
+const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1};
 const cineClamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const cineEase=x=>{x=cineClamp(x);return x*x*x*(x*(x*6-15)+10)};
 const cineMix=(a,b,t)=>a+(b-a)*t;
@@ -123,19 +123,58 @@ function cineProject(o,cam,w,h){
 }
 function cineBackground(g,w,h){
   g.fillStyle='#080809';g.fillRect(0,0,w,h);
-  // A barely visible central falloff preserves the dramatic black atmosphere on OLED/projectors.
+  // Opening and credits retain the dramatic black atmosphere.
   const grad=g.createRadialGradient(w*.48,h*.45,0,w*.48,h*.45,Math.hypot(w,h)*.60);
   grad.addColorStop(0,'#141313');grad.addColorStop(.65,'#09090a');grad.addColorStop(1,'#030304');
   g.fillStyle=grad;g.fillRect(0,0,w,h);
 }
+// The wood is anchored to the same world coordinates as the memories, not the screen.
+function cineLoadTable(){
+  if(CINE.table||CINE.tablePending)return;
+  CINE.tablePending=true;
+  const im=new Image();
+  im.onload=()=>{
+    // Mirror at the outer edges so no hard seams cross the moving camera.
+    const tw=im.naturalWidth,th=im.naturalHeight,tile=magicCanvas(tw*2,th*2),g=tile.getContext('2d');
+    for(let y=0;y<2;y++)for(let x=0;x<2;x++){
+      g.save();g.translate((x+x%2)*tw,(y+y%2)*th);g.scale(x?-1:1,y?-1:1);g.drawImage(im,0,0,tw,th);g.restore();
+    }
+    CINE.table={tile,unit:2400/tw};CINE.patterns=new WeakMap();
+    if(document.body.classList.contains('cinema-album')&&!A.playing)drawAlbum();
+  };
+  im.onerror=()=>{CINE.tablePending=false;};
+  im.src='album/cinema-table.jpg?v=1';
+}
+function cineTable(g,w,h,cam,alpha=1){
+  if(alpha<.001||!cam)return;
+  const k=Math.min(w,h)/1000*cam.z;
+  g.save();g.globalAlpha*=alpha;
+  g.fillStyle='#30241f';g.fillRect(0,0,w,h);
+  if(CINE.table){
+    const unit=CINE.table.unit,scale=k*unit;
+    let pattern=CINE.patterns.get(g);
+    if(!pattern){pattern=g.createPattern(CINE.table.tile,'repeat');if(pattern)CINE.patterns.set(g,pattern);}
+    if(pattern){
+      g.save();g.translate(w/2-cam.x*k,h/2-cam.y*k);g.scale(scale,scale);
+      g.fillStyle=pattern;g.fillRect((cam.x-w/(2*k))/unit-1,(cam.y-h/(2*k))/unit-1,w/scale+2,h/scale+2);g.restore();
+    }
+  }
+  // Soft overhead warm illumination and a restrained lens falloff; grain remains visible in the dark.
+  const light=g.createRadialGradient(w*.38,h*.31,0,w*.43,h*.38,Math.hypot(w,h)*.76);
+  light.addColorStop(0,'rgba(237,197,146,.105)');light.addColorStop(.45,'rgba(139,105,73,.025)');light.addColorStop(1,'rgba(5,4,4,.57)');
+  g.fillStyle=light;g.fillRect(0,0,w,h);
+  const edge=g.createRadialGradient(w*.5,h*.47,Math.min(w,h)*.18,w*.5,h*.47,Math.hypot(w,h)*.63);
+  edge.addColorStop(0,'rgba(0,0,0,0)');edge.addColorStop(.75,'rgba(0,0,0,.08)');edge.addColorStop(1,'rgba(0,0,0,.31)');
+  g.fillStyle=edge;g.fillRect(0,0,w,h);g.restore();
+}
 function cineSprite(o,detail){
   const level=detail<150?160:detail<360?360:760,key=[o.ordinal,o.w.toFixed(0),o.h.toFixed(0),level].join(':');
   if(CINE.sprites.has(key)){const entry=CINE.sprites.get(key);CINE.sprites.delete(key);CINE.sprites.set(key,entry);return entry;}
-  const border=.055,scale=level/Math.max(o.w,o.h),w=Math.max(4,Math.round(o.w*scale)),h=Math.max(4,Math.round(o.h*scale)),pad=Math.max(4,Math.round(Math.max(w,h)*border));
+  const border=.075,scale=level/Math.max(o.w,o.h),w=Math.max(4,Math.round(o.w*scale)),h=Math.max(4,Math.round(o.h*scale)),pad=Math.max(4,Math.round(Math.max(w,h)*border));
   const c=magicCanvas(w+pad*2,h+pad*2),g=c.getContext('2d'),m=o.m;
   if(m.type==='photo'){
     const im=m.albumImage,b=Math.max(2,w*.021),bottom=Math.max(7,w*.053);
-    g.shadowColor='#000b';g.shadowBlur=pad*.77;g.shadowOffsetY=pad*.26;
+    g.shadowColor='#080400c9';g.shadowBlur=pad*.64;g.shadowOffsetX=pad*.13;g.shadowOffsetY=pad*.24;
     fillA(g,pad,pad,w,h,Math.max(.4,w*.002),'#f8f3e9');g.shadowColor='transparent';
     if(im){const iw=im.width||im.naturalWidth,ih=im.height||im.naturalHeight,k=Math.min((w-2*b)/iw,(h-b-bottom)/ih);g.drawImage(im,pad+(w-iw*k)/2,pad+b+((h-b-bottom)-ih*k)/2,iw*k,ih*k);}
     fitTextA(g,m.guest,pad+w/2,pad+h-bottom*.49,w-2*b,Math.min(bottom*.72,w*.06),6,'#4a4136','Caveat, cursive');
@@ -178,14 +217,15 @@ function cineMosaic(photos,target){
   if(unique.length<8||!target){CINE.mosaic=result;return result;}
   try{
     const ratio=(target.naturalWidth||target.width)/(target.naturalHeight||target.height);
-    const cols=Math.min(74,Math.max(ratio<1?38:48,Math.ceil(Math.sqrt(unique.length*ratio*1.4)))),rows=Math.max(1,Math.round(cols/ratio)),cell=24,N=cols*rows;
+    const cols=Math.min(80,Math.max(ratio<1?60:68,Math.ceil(Math.sqrt(unique.length*ratio*1.4)))),rows=Math.max(1,Math.round(cols/ratio)),cell=20,N=cols*rows;
     if(N<unique.length){result.reason='too_many';CINE.mosaic=result;return result;}
     const thumb=magicCanvas(12,12),tg=thumb.getContext('2d',{willReadFrequently:true}),sm=magicCanvas(cols,rows),sg=sm.getContext('2d',{willReadFrequently:true});
     sg.drawImage(target,0,0,cols,rows);const rgb=sg.getImageData(0,0,cols,rows).data;
     const tiles=unique.map(m=>{
       cineCrop(tg,m.albumImage,0,0,12,12);const d=tg.getImageData(0,0,12,12).data,avg=[0,0,0];
       for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)avg[j]+=d[i+j]/144;
-      return {m,avg,used:0};
+      const tileImage=magicCanvas(cell,cell);cineCrop(tileImage.getContext('2d'),m.albumImage,0,0,cell,cell);
+      return {m,avg,used:0,image:tileImage};
     });
     const distance=(i,t)=>{const j=i*4;return (rgb[j]-t.avg[0])**2+(rgb[j+1]-t.avg[1])**2+(rgb[j+2]-t.avg[2])**2};
     const picked=new Int32Array(N);picked.fill(-1);const reserved=new Map();
@@ -199,20 +239,25 @@ function cineMosaic(photos,target){
         if(d<score){score=d;best=k;}
       }picked[i]=best;tiles[best].used++;}
       const tile=tiles[best];error+=distance(i,tile);
-      cineCrop(g,tile.m.albumImage,x*cell,y*cell,cell,cell);
+      g.drawImage(tile.image,x*cell,y*cell);
       // Tint only the derived mosaic cell, never the original contribution.
-      g.fillStyle='rgba('+rgb[j]+','+rgb[j+1]+','+rgb[j+2]+',0.43)';g.fillRect(x*cell,y*cell,cell,cell);
-      g.strokeStyle='#100c0923';g.lineWidth=.55;g.strokeRect(x*cell,y*cell,cell,cell);
+      g.fillStyle='rgba('+rgb[j]+','+rgb[j+1]+','+rgb[j+2]+',0.38)';g.fillRect(x*cell,y*cell,cell,cell);
     }
     const rms=Math.sqrt(error/(3*N));
     // Conservative fallback for extremely mismatched source palettes.
     if(rms>103){result.reason='color_match';result.rms=rms;CINE.mosaic=result;return result;}
-    Object.assign(result,{ok:true,reason:null,rms,canvas:c,cols,rows,reserved,unique:reserved.size});
+    // Introduce exact spatial detail from the reference, rather than just pixel-averaged colors.
+    g.save();g.globalAlpha=.17;g.imageSmoothingQuality='high';g.drawImage(target,0,0,c.width,c.height);g.restore();
+    // A sharp photographic finish: the mosaic remains a fine texture over the high-resolution portrait.
+    const detail=magicCanvas(c.width,c.height),dg=detail.getContext('2d');
+    dg.imageSmoothingQuality='high';dg.drawImage(target,0,0,detail.width,detail.height);
+    dg.globalAlpha=.12;dg.drawImage(c,0,0);dg.globalAlpha=1;
+    Object.assign(result,{ok:true,reason:null,rms,canvas:c,detail,cols,rows,reserved,unique:reserved.size});
   }catch(e){result.reason='asset';}
   CINE.mosaic=result;return result;
 }
 function cineMosaicBox(m,w,h,t){
-  const r=m.canvas.width/m.canvas.height,scale=cineMix(1.035,1,cineP(t,8.7,11.4)),named=cineP(t,14.3,15.5),fh=Math.min(h*(.78-.105*named),w*.88/r)*scale,fw=fh*r;
+  const r=m.canvas.width/m.canvas.height,scale=cineMix(1.11,1,cineP(t,8.7,11.4)),named=cineP(t,14.3,15.5),fh=Math.min(h*(.78-.105*named),w*.88/r)*scale,fw=fh*r;
   const cy=h*(.49-.048*named);return {x:(w-fw)/2,y:cy-fh/2,w:fw,h:fh};
 }
 function cineMosaicFrame(g,l,scene,w,h,t){
@@ -224,6 +269,12 @@ function cineMosaicFrame(g,l,scene,w,h,t){
   }
   if(t<4.35&&!reducedAlbum()){cineDrawWall(g,l,cam,w,h,A.index,10);return;}
   const b=cineMosaicBox(m,w,h,t),assembly=cineP(t,4.35,8.8);
+  const mount=Math.max(2,Math.min(w,h)*.006),printAlpha=cineP(t,5.0,8.8);
+  g.save();g.globalAlpha*=printAlpha;
+  g.shadowColor='rgba(0,0,0,.65)';g.shadowBlur=Math.min(w,h)*.022;g.shadowOffsetY=Math.min(w,h)*.008;
+  g.fillStyle='#e9dfcb';g.fillRect(b.x-mount,b.y-mount,b.w+mount*2,b.h+mount*2);g.restore();
+  // Keep the support dark as tiles assemble; avoid an exposed white rectangle.
+  g.save();g.globalAlpha*=printAlpha;g.fillStyle='#1d1917';g.fillRect(b.x,b.y,b.w,b.h);g.restore();
   if(assembly<1&&!reducedAlbum()){
     // The exact gallery card positions are the starting positions of the transformation.
     // Mosaic cells fill in in soft bands, then each original card docks at its reserved cell.
@@ -244,10 +295,10 @@ function cineMosaicFrame(g,l,scene,w,h,t){
       cineDrawCard(g,o,move,-1,1-cineP(t,7.1+lag,8.6+lag));
     }
   }else{
+    g.save();g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
     g.drawImage(m.canvas,b.x,b.y,b.w,b.h);
-    // Reveal fine facial detail at the exact orchestral crest while leaving the mosaic texture visible.
-    g.save();g.globalAlpha*=.59*cineP(t,8.9,11.4);g.drawImage(A.cover,b.x,b.y,b.w,b.h);g.restore();
-    g.strokeStyle='#dfcba650';g.lineWidth=Math.max(.6,Math.min(w,h)*.0013);g.strokeRect(b.x-.5,b.y-.5,b.w+1,b.h+1);
+    // At the musical resolution, pull away into a clear photographic portrait with delicate tile texture.
+    g.globalAlpha*=cineP(t,8.9,11.4);g.drawImage(m.detail,b.x,b.y,b.w,b.h);g.restore();
   }
   if(t>14.3||reducedAlbum()){
     g.save();g.globalAlpha*=cineP(t,14.3,15.5);cineNames(g,w,h,.88);g.restore();
@@ -280,14 +331,33 @@ function drawCinemaAlbum(){
   const w=c.width,h=c.height,s=A.scenes[A.index],t=A.elapsed;
   if(!s)return;
   g.save();g.globalAlpha=1;cineBackground(g,w,h);
-  if(s.kind==='opening')cineOpening(g,w,h,t);
+  if(s.kind==='opening'){
+    if(A.started){
+      const l=cineLayout(w,h);
+      if(l.groups.length)cineTable(g,w,h,l.groups[0].start,cineP(t,3.9,5.5));
+    }
+    cineOpening(g,w,h,t);
+    // Compute the mosaic before the reveal so the pullback does not hitch on a slower phone.
+    const pending=A.scenes.find(q=>q.kind==='mosaic');
+    if(pending&&A.cover&&pending.items.every(m=>m.albumImage)&&CINE.mosaicBuild!==A.epoch){
+      const epoch=A.epoch;CINE.mosaicBuild=epoch;
+      const build=()=>{if(A.epoch===epoch)cineMosaic(pending.items,A.cover);};
+      if(window.requestIdleCallback)requestIdleCallback(build,{timeout:1200});else setTimeout(build,50);
+    }
+  }
   else if(s.kind==='empty')albumTitleA(g,albumWords()[36],w/2,h*.5,w*.84,Math.min(w,h)*.05);
   else{
     const l=cineLayout(w,h);
-    if(s.kind==='mosaic')cineMosaicFrame(g,l,s,w,h,t);
-    else if(s.kind==='ending')cineEnding(g,l,w,h,t);
+    if(s.kind==='mosaic'){
+      const cam=cineInter(l.groups.at(-1)?.end||l.overview,l.overview,cineP(t,0,4.35));
+      cineTable(g,w,h,cam);cineMosaicFrame(g,l,s,w,h,t);
+    }
+    else if(s.kind==='ending'){
+      if(A.scenes[A.index-1]?.kind==='mosaic')cineTable(g,w,h,l.overview,1-cineP(t,0,1.8));
+      cineEnding(g,l,w,h,t);
+    }
     else{
-      const cam=cineCamera(l,A.index,t);cineDrawWall(g,l,cam,w,h,A.index,t);
+      const cam=cineCamera(l,A.index,t);cineTable(g,w,h,cam);cineDrawWall(g,l,cam,w,h,A.index,t);
       if(s.mode==='moment'){
         g.save();g.globalAlpha=cineP(t,2.2,3.1)*(1-cineP(t,s.duration-.9,s.duration));fitTextA(g,cineWords().moment,w/2,h*.93,w*.84,Math.min(w,h)*.027,12,'#d2bd9d','Georgia');g.restore();
       }
@@ -367,5 +437,5 @@ function activateCinemaAlbum(){
   finishAlbumExport=function(){cineStopMusic();finish();};
   abortExport=function(e){cineStopMusic();abort(e);};
   albumStep=function(d){if(!A.started||A.export)return;goAlbum(A.index+d);if(!A.playing){A.elapsed=Math.min(A.scenes[A.index].duration-.15,A.scenes[A.index].kind==='mosaic'?11.4:3.5);drawAlbum();updateAlbumControls();}else cineSyncMusic(true);revealControls();};
-  cinePrefetch();
+  cinePrefetch();cineLoadTable();
 }

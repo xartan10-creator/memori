@@ -17,7 +17,7 @@ with sync_playwright() as p:
   errors=[];net=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:net.append(r.url))
   page.route('https://fonts.googleapis.com/**',lambda r:r.abort())
   page.goto(base+'?demo=1&album=1&cinema=1')
-  page.wait_for_function("document.body.classList.contains('cinema-album') && !$('albumBegin').disabled",timeout=20000)
+  page.wait_for_function("document.body.classList.contains('cinema-album') && CINE.table && !$('albumBegin').disabled",timeout=20000)
   assert page.evaluate("A.cover && A.scenes.some(s=>s.mode==='living') && A.scenes.some(s=>s.mode==='moment') && A.scenes.some(s=>s.kind==='mosaic')")
   assert page.evaluate("A.scenes.flatMap(s=>s.items||[]).filter(m=>m.type==='photo').every(m=>m.albumImage && m.albumImage.width>0)")
   assert not any('supabase.co' in url for url in net),net
@@ -30,6 +30,11 @@ with sync_playwright() as p:
    page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-{label}.png'))
   stats=page.evaluate("({ok:CINE.mosaic.ok,n:CINE.mosaic.unique,expected:A.scenes.find(s=>s.kind==='mosaic').items.length,rms:CINE.mosaic.rms})")
   assert stats['ok'] and stats['n']==stats['expected'],stats
+  # Final detail must stay close to the high-resolution reference, not the coarse mosaic.
+  sharp=page.evaluate("""()=>{const m=CINE.mosaic,c=magicCanvas(360,480),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(A.cover,0,0,c.width,c.height);const a=g.getImageData(0,0,c.width,c.height).data;g.drawImage(m.detail,0,0,c.width,c.height);const b=g.getImageData(0,0,c.width,c.height).data;let sum=0;for(let i=0;i<a.length;i+=4)for(let j=0;j<3;j++)sum+=Math.abs(a[i+j]-b[i+j]);return {cols:m.cols,rows:m.rows,mae:sum/(c.width*c.height*3),width:m.detail.width,height:m.detail.height};}""")
+  assert sharp['cols']>=60 and sharp['width']>=1200 and sharp['mae']<8,sharp
+  print('Clear mosaic',sharp,flush=True)
+
   assert page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);return l.groups.slice(1).every((q,i)=>{const p=l.groups[i];const a=cineCamera(l,p.i,A.scenes[p.i].duration),b=cineCamera(l,q.i,0);return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<.000001;})}""")
   assert page.evaluate("""()=>{const source=magicSamples(),scenes=makeCinemaScenes(source),used=scenes.filter(s=>s.kind!=='mosaic').flatMap(s=>s.items||[]);return source.every(m=>used.filter(a=>a===m).length===1)&&makeCinemaScenes([]).some(s=>s.kind==='empty')&&makeCinemaScenes([{type:'photo',data:'x'}]).some(s=>s.mode==='keepsake')}""")
   page.evaluate("goAlbum(A.scenes.findIndex(s=>s.mode==='living'));resumeAlbum()")
