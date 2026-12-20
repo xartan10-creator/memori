@@ -2,13 +2,15 @@ import { createClient } from '@supabase/supabase-js';
 import QRCode from 'qrcode';
 import { PROJECT_URL, PUBLIC_KEY } from './config.js';
 
-const mode=document.body.dataset.mode, admin=mode==='admin';
+const cinemaParams=new URLSearchParams(location.search), cinemaMode=!document.body.dataset.mode&&cinemaParams.has('cinemaEvent');
+const requestedMode=cinemaParams.get('manager');
+const mode=document.body.dataset.mode||(requestedMode==='organizer'?'organizer':'admin'), admin=mode==='admin';
 const app=document.querySelector('#app'), logout=document.querySelector('#logout'), account=document.querySelector('#account');
 // Keep management sessions in their tab; only short-lived PKCE verifier slots
 // need cross-tab storage so a mail app can open the callback in the same browser.
 const vault=key=>!admin&&key.endsWith('-code-verifier')?localStorage:sessionStorage;
 const authStorage={getItem:key=>vault(key).getItem(key),setItem:(key,value)=>vault(key).setItem(key,value),removeItem:key=>vault(key).removeItem(key)};
-const client=createClient(PROJECT_URL,PUBLIC_KEY,{auth:{storage:authStorage,storageKey:'memori-management-'+mode,flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:true},db:{retry:false}});
+const client=createClient(PROJECT_URL,PUBLIC_KEY,{auth:{storage:authStorage,storageKey:'memori-management-'+mode,flowType:'pkce',persistSession:true,autoRefreshToken:true,detectSessionInUrl:!cinemaMode},db:{retry:false}});
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate=v=>v?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(v)):'Not scheduled';
@@ -21,7 +23,7 @@ const unwrap=({data,error})=>{if(error)throw error;return data;};
 const rpc=async(name,args)=>unwrap(await client.rpc(name,args));
 const PAGE=100;
 async function all(make){const rows=[];for(let off=0;;off+=PAGE){const part=unwrap(await make().range(off,off+PAGE-1));rows.push(...part);if(part.length<PAGE)return rows;}}
-let user=null,events=[],selected=null,tab='overview',refreshTimer=null,generation=0,busy=false,refreshBusy=false,detailData=null;
+let user=null,events=[],selected=cinemaMode?null:cinemaParams.get('event'),tab=cinemaParams.get('tab')==='reveal'?'reveal':'overview',refreshTimer=null,generation=0,busy=false,refreshBusy=false,detailData=null;
 function stop(){clearInterval(refreshTimer);refreshTimer=null;generation++;user=null;events=[];selected=null;detailData=null;account.textContent='';logout.hidden=true;}
 function login(message=''){
  stop();app.innerHTML='<section class="login"><div class="stack"><span class="role">'+(admin?'Private administrator':'Event organizer')+'</span><h1>'+ (admin?'Welcome back.':'Your event, beautifully managed.') +'</h1><p class="muted">'+(admin?'Sign in to manage Memori events.':'Enter your assigned email to receive a secure sign-in link.')+'</p></div><form id="login-form" class="stack"><label>Email address<input type="email" id="login-email" autocomplete="email" required></label>'+(admin?'<label>Password<input type="password" id="login-password" autocomplete="current-password" required></label>':'')+'<button class="primary" type="submit">'+(admin?'Sign in':'Send sign-in link')+'</button></form><p id="login-message" class="notice" role="status" hidden></p>'+(!admin?'<small>Open the link in the same browser you use to request it. Only assigned, verified accounts can manage an event.</small>':'<small>Access is restricted to authorized Memori administrators.</small>')+'</section>';
@@ -47,7 +49,7 @@ async function authenticate(){
   refreshTimer=setInterval(()=>{if(!document.hidden&&!busy)refresh(false)},15000);
  }catch(e){await client.auth.signOut({scope:'local'}).catch(()=>{});login(humanError(e));}
 }
-logout.onclick=async()=>{closeMemoryViewer();stop();await client.auth.signOut({scope:'local'});login();};
+if(logout)logout.onclick=async()=>{closeMemoryViewer();stop();await client.auth.signOut({scope:'local'});login();};
 client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'&&user)setTimeout(()=>login('Your session has ended. Please sign in again.'),0);});
 function msg(text,error=false){const el=$('message');if(el){el.hidden=!text;el.textContent=text;el.classList.toggle('error',error);}}
 function notice(text,error=false){return '<p class="notice'+(error?' error':'')+'">'+esc(text)+'</p>';}
@@ -81,13 +83,14 @@ async function fetchDetail(full,token=generation){
  const stats=await rpc('memori_manage_stats',{p_event:id});
  if(token!==generation||selected!==id||!user)return;
  if(!full&&detailData?.event.id===id){const changed=JSON.stringify(detailData.stats)!==JSON.stringify(stats);detailData.event=e;detailData.stats=stats;updateLive();if(changed&&tab==='memories')loadMemories(id);return;}
- const [settings,organizers,albums]=await Promise.all([
+ const [settings,organizers,albums,cinema]=await Promise.all([
   client.from('event_settings').select('*').eq('event_id',id).single().then(unwrap),
   admin?all(()=>client.from('organizers').select('id,email,created_at').eq('event_id',id).order('email')):Promise.resolve([]),
-  client.from('albums').select('id,kind,aspect,status,media_bytes').eq('event_id',id).order('kind').then(unwrap)
+  client.from('albums').select('id,kind,aspect,status,media_bytes').eq('event_id',id).order('kind').then(unwrap),
+  client.from('event_cinema_settings').select('finale_style,finale_photo_id').eq('event_id',id).maybeSingle().then(unwrap)
  ]);
  if(token!==generation||selected!==id||!user)return;
- detailData={event:e,stats,settings,organizers,albums};drawDetail();
+ detailData={event:e,stats,settings,organizers,albums,cinema};drawDetail();
 }
 function statHTML(s){return [['Guests',s.guests],['Contributors',s.contributors],['Photos',s.photos],['Notes',s.notes],['Tapes',s.tapes]].map(([k,v])=>'<div class="stat"><strong>'+esc(Number(v||0).toLocaleString())+'</strong><span>'+k+'</span></div>').join('');}
 function updateLive(){
@@ -98,6 +101,8 @@ function updateLive(){
  if($('stored'))$('stored').textContent=bytes(Number(s.contribution_bytes)+Number(s.album_bytes));
  if($('pending'))$('pending').textContent=s.pending+' pending · '+s.failed+' failed · '+s.removed+' removed';
  if($('last-sync'))$('last-sync').textContent='Updated '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+ if($('cinema-preview'))$('cinema-preview').disabled=!(s.photos+s.notes+s.tapes);
+ if($('cinema-projector'))$('cinema-projector').disabled=!(s.photos+s.notes+s.tapes);
  if($('reveal-state'))$('reveal-state').textContent=s.reveal_ready?'Both cinematic videos are verified and ready.':'Waiting for verified memories and both cinematic videos.';
  if($('reveal-now'))$('reveal-now').disabled=e.status!=='preparing'||!s.reveal_ready;
  if($('start-now'))$('start-now').disabled=e.status!=='upcoming';
@@ -171,6 +176,34 @@ function reveal(){
  const {event:e,stats:s,albums}=detailData;const locked=['revealed','archived'].includes(e.status);
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
  $('pane').innerHTML='<div class="panel stack"><h2>Automatic reveal</h2><p class="muted">Set times in this device’s time zone ('+esc(zone)+'). Collection closes at the selected time, or at reveal time if no close time is set. The scheduler waits until the album is ready.</p><form id="schedule" class="stack"><div class="grid"><label>Close collection<input type="datetime-local" id="close" value="'+esc(localTime(e.collection_closes_at))+'" '+(locked?'disabled':'')+'></label><label>Reveal time<input type="datetime-local" id="when" value="'+esc(localTime(e.scheduled_reveal_at))+'" '+(locked?'disabled':'')+'></label></div><div class="row"><button class="primary" '+(locked?'disabled':'')+'>Save schedule</button><button type="button" id="clear-schedule" '+(locked?'disabled':'')+'>Clear schedule</button></div></form></div><div class="panel stack"><h2>Manual reveal</h2><p id="reveal-state" class="muted"></p><div class="stack">'+(['highlight · landscape','complete · portrait'].map((label,i)=>{const a=albums.find(x=>x.kind===(i?'complete':'highlight')&&x.aspect===(i?'portrait':'landscape'));return '<div class="row between line"><span>'+label+'</span><span class="badge">'+esc(a?.status||'Not generated')+'</span></div>'})).join('')+'</div><div class="row"><button id="prepare-now">Close collection</button><button id="reveal-now" class="primary">Reveal album</button></div><small>Guest access lasts seven days after actual reveal. Video rendering and private album delivery are not connected yet.</small>'+(e.revealed_at?'<p>Revealed: '+esc(fmtDate(e.revealed_at))+'</p>':'')+'</div>';
+ const cinema=detailData.cinema||{finale_style:'auto',finale_photo_id:null};
+ const freeze=locked||albums.some(a=>['rendering','ready'].includes(a.status));
+ const panel=document.createElement('div');panel.className='panel stack';
+ panel.innerHTML='<h2>Cinematic experience</h2><p class="muted">Privately watch the actual memories already verified for this event. The film automatically adapts to the collection and screen; a large collection is curated to stay under nine minutes.</p><div class="row"><button class="primary" id="cinema-preview">Private preview</button><button id="cinema-projector">Projector preview</button></div><form id="cinema-settings" class="stack"><label>Finale<select id="finale-style" '+(freeze?'disabled':'')+'>'+options([['auto','Automatic'],['guest','Chosen event photograph'],['signature','Names / initials'],['collage','Photo collage']],cinema.finale_style)+'</select></label><label id="finale-photo-label" hidden>Choose the finale photo<select id="finale-photo" disabled><option value="">Loading photographs…</option></select></label><div id="finale-thumbnail" hidden></div><button id="finale-save" '+(freeze?'disabled':'')+'>Save finale</button><small>Small collections use a collage or the chosen closing image instead of a low-resolution mosaic. A separate professional portrait upload is not connected yet.</small></form></div>';
+ $('pane').prepend(panel);
+ const openCinema=projector=>{if(busy)return;location.href='../?cinemaEvent='+encodeURIComponent(e.id)+'&manager='+mode+(projector?'&presentation=1':'');};
+ $('cinema-preview').onclick=()=>openCinema(false);
+ $('cinema-projector').onclick=()=>openCinema(true);
+ const style=$('finale-style'),photo=$('finale-photo'),label=$('finale-photo-label'),save=$('finale-save'),thumb=$('finale-thumbnail');
+ let choices=null,loading=false,thumbToken=0;
+ const previewPhoto=async()=>{
+   const t=++thumbToken,m=choices?.find(m=>m.id===photo.value);thumb.replaceChildren();thumb.hidden=!m;
+   if(!m)return;
+   try{const blob=unwrap(await client.storage.from('memori-media').download(m.media_key));if(t!==thumbToken||!thumb.isConnected)return;
+     const url=URL.createObjectURL(blob),img=document.createElement('img');img.className='memory-photo';img.style.maxHeight='180px';img.alt='Selected finale photograph';img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;thumb.append(img);
+   }catch{if(t===thumbToken&&thumb.isConnected)thumb.textContent='Preview unavailable.';}
+ };
+ async function syncFinale(){
+   const choose=style.value==='guest';label.hidden=!choose;thumb.hidden=!choose;if(!choose){save.disabled=freeze;return;}
+   save.disabled=true;
+   if(!choices&&!loading){loading=true;try{choices=await all(()=>client.from('contributions').select('id,media_key,created_at,guests(display_name)').eq('event_id',e.id).eq('kind','photo').eq('status','ready').order('created_at').order('id'));if(!photo.isConnected)return;
+     photo.innerHTML='<option value="">Choose a photograph</option>'+choices.map((m,i)=>'<option value="'+esc(m.id)+'">'+esc((i+1)+'. '+(m.guests?.display_name||'Guest')+' · '+fmtDate(m.created_at))+'</option>').join('');
+     photo.value=cinema.finale_photo_id||'';photo.disabled=freeze;previewPhoto();
+   }catch{if(photo.isConnected)photo.innerHTML='<option value="">Unable to load photos; reopen Reveal to retry.</option>';}finally{loading=false;}}
+   if(photo.isConnected)save.disabled=freeze||(style.value==='guest'&&!photo.value);
+ }
+ style.onchange=syncFinale;photo.onchange=()=>{save.disabled=freeze||!photo.value;previewPhoto();};syncFinale();
+ $('cinema-settings').onsubmit=ev=>{ev.preventDefault();mutate(()=>rpc('memori_set_cinema_finale',{p_event:e.id,p_style:style.value,p_photo:style.value==='guest'?photo.value:null}),'Finale saved.');};
  $('schedule').onsubmit=ev=>{ev.preventDefault();const c=$('close').value,r=$('when').value;if(c&&r&&new Date(c)>new Date(r)){msg('Collection must close before or at reveal.',true);return;}mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:c?new Date(c).toISOString():null,p_reveal:r?new Date(r).toISOString():null}),'Schedule saved.');};
  $('clear-schedule').onclick=()=>{if(confirm('Clear both scheduled times?'))mutate(()=>rpc('memori_set_schedule',{p_event:e.id,p_close:null,p_reveal:null}),'Schedule cleared.')};
  $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation?');
@@ -202,4 +235,24 @@ function createEvent(){
  if(busy)return;const dialog=document.createElement('dialog');dialog.innerHTML='<form id="new-event" class="stack"><h2>Create event</h2><label>Event name<input id="new-title" required maxlength="160" placeholder="e.g. Arta &amp; Besnik"></label><label>Event date<input id="new-date" type="date" required value="'+esc(localTime(new Date()).slice(0,10))+'"></label><label>Event type<select id="new-type"><option value="wedding">Wedding</option><option value="birthday">Birthday</option><option value="engagement">Engagement</option><option value="other">Other event</option></select></label><p class="muted">Default guest limits: 6 photos, 2 notes, 1 tape of up to 60 seconds.</p><p id="create-error" role="alert" class="notice error" hidden></p><div class="row"><button type="button" id="cancel-create">Cancel</button><button class="primary">Create event</button></div></form>';document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.showModal();
  $('cancel-create').onclick=()=>dialog.close();$('new-event').onsubmit=async ev=>{ev.preventDefault();if(busy)return;busy=true;const b=ev.currentTarget.querySelector('button.primary');b.disabled=true;try{const id=await rpc('memori_create_event',{p_title:$('new-title').value.trim(),p_event_date:$('new-date').value,p_event_type:$('new-type').value});dialog.close();selected=id;tab='settings';detailData=null;busy=false;await refresh(true);msg('Event created.');}catch(e){$('create-error').textContent=humanError(e);$('create-error').hidden=false;}finally{b.disabled=false;busy=false;}};
 }
-authenticate();
+// A private, same-tab cinema preview reuses the manager's authenticated client.
+if(cinemaMode){
+ window.MemoriCinema={
+  async load(id){
+   if(!['admin','organizer'].includes(requestedMode)||!/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(id))throw Error('Invalid event invitation.');
+   const session=unwrap(await client.auth.getSession()).session;if(!session)throw Error('Sign in to your management dashboard first.');
+   const u=unwrap(await client.auth.getUser()).user;if(!u||u.is_anonymous||!u.email_confirmed_at)throw Error('A verified manager account is required.');
+   if(admin){const row=unwrap(await client.from('admins').select('user_id').eq('user_id',u.id).maybeSingle());if(!row)throw Error('Administrator access required.');}
+   await rpc('memori_manage_stats',{p_event:id}); // authoritative authorization, including assigned organizers
+   const [event,settings,cinema,rows]=await Promise.all([
+     client.from('events').select('id,title,event_date,status').eq('id',id).single().then(unwrap),
+     client.from('event_settings').select('appearance').eq('event_id',id).single().then(unwrap),
+     client.from('event_cinema_settings').select('finale_style,finale_photo_id').eq('event_id',id).maybeSingle().then(unwrap),
+     all(()=>client.from('contributions').select('id,kind,media_key,note_payload,duration_seconds,guest_id,guests(display_name),created_at').eq('event_id',id).eq('status','ready').order('created_at').order('id'))
+   ]);
+   const memories=rows.map(m=>({id:m.id,type:m.kind,data:m.kind==='note'?m.note_payload?.text||'':m.media_key,guest:m.guests?.display_name||'Guest',guestId:m.guest_id,duration:m.duration_seconds}));
+   return {event,settings,cinema,memories};
+  },
+  async media(key){return unwrap(await client.storage.from('memori-media').download(key));}
+ };
+}else authenticate();

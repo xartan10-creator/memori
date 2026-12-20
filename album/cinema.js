@@ -1,7 +1,7 @@
 /* Memori — Every Moment, Together
- * Sample-only direction: persistent world, continuously moving camera,
+ * Cinematic direction: persistent world, continuously moving camera,
  * color-matched photo mosaic, and synchronized original instrumental demo cues.
- * No changes to the live-event backend, no third-party services. */
+ * Supports the sample and private verified event collections. */
 const CINE={layout:null,mosaic:null,epoch:-1,sprites:new Map(),pixels:0,music:null,musicToken:0,buffers:new Map(),audioBytes:new Map(),slow:0,clock:'',qualityDrops:0,table:null,tablePending:false,patterns:new WeakMap(),mosaicBuild:-1,tapeTexture:null,tapePending:false,tableDone:false,tapeDone:false,atlas:null,atlasBuild:-1,atlasBuilds:0,light:null,backdrop:null,lastDraw:0,lastControls:0,frameCost:0,frameGap:0,focusWarm:'',failedAtlas:null,collage:null,plan:null,finale:'auto'};
 const cineClamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 const cineEase=x=>{x=cineClamp(x);return x*x*x*(x*(x*6-15)+10)};
@@ -47,6 +47,11 @@ function cinePlan(memories){
 }
 function cineFinaleStyle(count,choice=CINE.finale){
   const selected=['portrait','guest','signature','collage'].includes(choice)?choice:'auto';
+  if(CINE.live){
+    const mode=selected==='auto'?(count>=30?'signature':'collage'):selected==='guest'||selected==='portrait'?(CINE.liveCover?'guest':'signature'):selected;
+    if(count<30)return {kind:'collage',cover:mode==='collage'?null:mode};
+    return {kind:mode,cover:null};
+  }
   if(count<30)return {kind:'collage',cover:selected==='auto'||selected==='collage'?null:selected};
   return {kind:selected==='auto'?'portrait':selected,cover:null};
 }
@@ -904,9 +909,9 @@ function cineScenarioSamples(count){
   }
   return [...base,...extra];
 }
-// Sample-only loader. The large-count preview never decodes 1,000 big
+// Bounded collection loader. The large-count preview never decodes 1,000 big
 // canvas copies. Deduplicate sources, use bounded workers, and thumbnail
-// non-featured images for the mosaic. Live-event integration is separate.
+// non-featured images for the mosaic. Real assets stay private.
 async function cinePrepareSample(memories,preview,sample){
   stopAlbum();A.epoch++;const epoch=A.epoch;A.assets=new Map();A.preview=preview;A.sample=sample;A.name=eventName;
   A.date=$('dateInput').value?new Date($('dateInput').value+'T12:00:00').toLocaleDateString($('lang').value,{day:'numeric',month:'long',year:'numeric'}):'';
@@ -921,32 +926,50 @@ async function cinePrepareSample(memories,preview,sample){
   }
   const sources=[...bySource.values()];let next=0;
   const requested=style.cover||style.kind;
-  const coverSrc=requested==='guest'?plan.photos.find(m=>m.data==='album/wedding-1.jpg')?.data||plan.photos[0]?.data:albumCoverURL;
+  const coverSrc=CINE.live?(requested==='guest'?CINE.liveCover:null):requested==='guest'?plan.photos.find(m=>m.data==='album/wedding-1.jpg')?.data||plan.photos[0]?.data:albumCoverURL;
   const coverJob=requested==='signature'?Promise.resolve(cineSignatureTarget(A.name)):loadAlbumImage(coverSrc);
+  let failures=0,done=0;
+  const progress=()=>{if(CINE.live&&A.epoch===epoch)$('albumInfo').textContent='Preparing your memories… '+done+' / '+(sources.length+plan.tapes.length);};
   const worker=async()=>{
     while(next<sources.length&&A.epoch===epoch){
       const e=sources[next++];try{
         let im=await loadAlbumImage(e.src);if(A.epoch!==epoch)return;
-        if(im&&plan.photos.length>64){
-          const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,k=Math.min(1,(e.hero?560:96)/Math.max(iw,ih));
+        if(im&&(CINE.live||plan.photos.length>64)){
+          const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,k=Math.min(1,(e.hero?(plan.photos.length<=64?1100:720):128)/Math.max(iw,ih));
           if(k<1){const c=magicCanvas(Math.max(1,Math.round(iw*k)),Math.max(1,Math.round(ih*k)));c.getContext('2d').drawImage(im,0,0,c.width,c.height);im=c;}
         }
-        const image=cinemaAlbumImage(im);for(const m of e.items)m.albumImage=image;
+        const image=cinemaAlbumImage(im);if(!image)throw Error('Image unavailable');for(const m of e.items)m.albumImage=image;
         A.assets.delete(e.src);
-      }catch(e){/* a failed contribution is omitted by the final renderer */}
+      }catch(e){failures++;}finally{done++;progress();}
     }
   };
-  const jobs=Array.from({length:Math.min(6,sources.length)},worker);jobs.push(coverJob.then(im=>{if(epoch===A.epoch)A.cover=im}));
+  const jobs=Array.from({length:Math.min(CINE.live?4:6,sources.length)},worker);
+  jobs.push(coverJob.then(im=>{if(epoch===A.epoch){A.cover=im;if(CINE.live&&coverSrc&&!im)failures++;}}).catch(()=>failures++));
+  if(CINE.live){
+    let voiceNext=0;
+    const voiceWorker=async()=>{while(voiceNext<plan.tapes.length&&A.epoch===epoch){
+      const m=plan.tapes[voiceNext++];try{const blob=await window.MemoriCinema.media(m.data);if(A.epoch!==epoch)return;if(!blob.size)throw Error('Empty tape');const url=URL.createObjectURL(blob);CINE.liveUrls.push(url);m.data=url;}catch{failures++;}finally{done++;progress();}
+    }};
+    for(let i=0;i<Math.min(2,plan.tapes.length);i++)jobs.push(voiceWorker());
+  }
   if(document.fonts?.ready)jobs.push(document.fonts.ready.catch(()=>{}));
   await Promise.allSettled(jobs);if(epoch!==A.epoch)return;
+  if(CINE.live&&failures){$('albumInfo').textContent='Some verified memories could not be loaded. Return to the dashboard and retry; no incomplete film will start.';return;}
   $('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum();
 }
 function activateCinemaAlbum(){
   activateMagicAlbum();document.body.classList.remove('magic-album');document.body.classList.add('cinema-album');
-  albumCoverURL='album/cinema-portrait.jpg';
+  albumCoverURL=managerCinemaMode?null:'album/cinema-portrait.jpg';
   const previousLoad=loadAlbumImage;
   loadAlbumImage=function(src){
     const match=typeof src==='string'&&src.match(/^(album\/cinema-sheet\.jpg)#tile=(\d+)$/);
+    if(CINE.live&&src){
+      if(A.assets.has(src))return A.assets.get(src);
+      const p=window.MemoriCinema.media(src).then(blob=>new Promise((resolve,reject)=>{
+        const url=URL.createObjectURL(blob),im=new Image();im.onload=()=>{URL.revokeObjectURL(url);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Image decode failed'))};im.src=url;
+      }));
+      A.assets.set(src,p);return p;
+    }
     if(!match)return previousLoad(src);
     if(A.assets.has(src))return A.assets.get(src);
     const p=previousLoad(match[1]).then(sheet=>{
@@ -959,7 +982,7 @@ function activateCinemaAlbum(){
   const scenario=Number(params.get('photos')||40),count=[5,10,30,40,100,1000].includes(scenario)?scenario:40;
   CINE.finale=params.get('finale')||'auto';
   sampleMemories=()=>cineScenarioSamples(count);
-  const originalPrepare=prepareAlbum;prepareAlbum=function(memories,preview,sample){if(sample)return cinePrepareSample(memories,preview,sample);return originalPrepare(memories,preview,sample);};
+  const originalPrepare=prepareAlbum;prepareAlbum=function(memories,preview,sample){if(sample||CINE.live)return cinePrepareSample(memories,preview,sample);return originalPrepare(memories,preview,sample);};
   if(params.get('finaleOnly')==='1'){
     const originalBegin=beginAlbum;beginAlbum=function(){if(A.started)return;originalBegin();const i=A.scenes.findIndex(s=>s.kind==='mosaic');if(i>=0){goAlbum(i);cineSyncMusic(true);}};
   }
