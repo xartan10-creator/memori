@@ -61,10 +61,52 @@ function cineSplit(box,ratio,gap,vertical){
 // Deliberately irregular compositions, like real prints set down by hand.
 // Nothing is randomly repositioned during playback; all offsets are deterministic.
 const cineRand=(n)=>{const x=Math.sin(n*91.73+37.92)*43758.5453;return x-Math.floor(x);};
-function cineSlots(items,box,wide){
+function cineSlots(items,box,wide,seed=0){
   const n=items.length;
   const at=(x,y,w,h)=>({x:box.x+(x-w/2)*box.w,y:box.y+(y-h/2)*box.h,w:w*box.w,h:h*box.h});
   if(n===1)return [at(.49,.49,.96,.96)];
+  // Scatter photo-only piles with distinct, intentionally asymmetric compositions.
+  // Three prints no longer automatically get one hero slot and two subordinate slots.
+  if(items.every(m=>m.type==='photo')){
+    const variation=seed%4;
+    let places;
+    if(n===2){
+      places=wide?[
+        [[.28,.43,.64,.90],[.73,.57,.63,.96]],
+        [[.70,.37,.65,.93],[.28,.62,.65,.91]],
+        [[.33,.32,.64,.76],[.70,.68,.70,.83]],
+        [[.30,.61,.62,.90],[.70,.39,.69,.90]]
+      ][variation]:[
+        [[.39,.27,.91,.59],[.61,.73,.91,.60]],
+        [[.59,.23,.83,.59],[.41,.73,.94,.62]],
+        [[.38,.68,.87,.60],[.60,.27,.90,.57]],
+        [[.53,.29,.95,.60],[.38,.74,.87,.56]]
+      ][variation];
+    }else if(n===3){
+      places=wide?[
+        [[.18,.35,.43,.77],[.52,.63,.45,.80],[.84,.38,.45,.82]],
+        [[.28,.24,.50,.67],[.75,.49,.52,.85],[.24,.75,.47,.65]],
+        [[.78,.25,.49,.65],[.25,.50,.53,.86],[.71,.77,.51,.63]],
+        [[.20,.59,.47,.78],[.48,.31,.49,.79],[.82,.63,.43,.80]]
+      ][variation]:[
+        [[.37,.16,.79,.39],[.65,.49,.81,.40],[.41,.82,.81,.39]],
+        [[.24,.30,.64,.43],[.75,.40,.62,.43],[.48,.70,.69,.43]],
+        [[.52,.25,.69,.43],[.24,.64,.62,.43],[.77,.73,.64,.43]],
+        [[.27,.36,.64,.47],[.72,.22,.64,.45],[.61,.72,.70,.43]]
+      ][variation];
+    }else{
+      // Larger guest piles also use offset rows, not a perfectly centered grid.
+      const cols=wide?3:2,rows=Math.ceil(n/cols);
+      places=items.map((_,i)=>{
+        const row=Math.floor(i/cols),col=i%cols,last=Math.min(cols,n-row*cols);
+        const cx=(col+.5+(cols-last)*.50)/cols+(cineRand(seed*19+i+31)-.5)*.14;
+        const cy=(row+.5)/rows+(cineRand(seed*23+i+52)-.5)*.14;
+        return [cx,cy,(1.14+cineRand(seed*7+i)*.12)/cols,(1.10+cineRand(seed*11+i)*.11)/rows];
+      });
+    }
+    return places.map(([x,y,w,h],i)=>at(x+(cineRand(seed*29+i+81)-.5)*.05,y+(cineRand(seed*31+i+98)-.5)*.035,w,h));
+  }
+  // Preserve the readable note/cassette composition and standalone memories.
   if(n===2){
     if(wide)return [at(.28,.47,.62,.98),at(.76,.56,.60,.89)];
     return [at(.47,.27,.93,.63),at(.55,.76,.88,.57)];
@@ -73,12 +115,29 @@ function cineSlots(items,box,wide){
     if(wide)return [at(.77,.29,.49,.53),at(.28,.49,.64,.96),at(.74,.73,.50,.53)];
     return [at(.57,.81,.86,.37),at(.44,.27,.92,.61),at(.49,.59,.82,.34)];
   }
-  if(n===3){
-    if(wide)return [at(.29,.50,.63,.99),at(.77,.24,.51,.55),at(.75,.76,.54,.57)];
-    return [at(.46,.30,.93,.66),at(.25,.78,.59,.49),at(.74,.73,.61,.50)];
-  }
   let cols=wide?3:2,rows=Math.ceil(n/cols);
   return items.map((_,i)=>at((i%cols+.5)/cols+(cineRand(i+9)-.5)*.08,(Math.floor(i/cols)+.5)/rows+(cineRand(i+22)-.5)*.09,1.12/cols,1.13/rows));
+}
+// Control the amount of overlap, rather than forcing the photo pile into a grid.
+// A little corner overlap is intentional, but the central subjects stay visible.
+function cineTidyPile(members){
+  if(members.length<2)return;
+  const areas=members.map(o=>o.w*o.h).sort((a,b)=>a-b),median=areas[Math.floor(areas.length/2)];
+  for(const o of members){
+    const area=o.w*o.h;
+    const scale=cineClamp(Math.sqrt(cineClamp(area,median*.69,median*1.42)/area),.89,1.12);
+    o.w*=scale;o.h*=scale;
+  }
+  for(let pass=0;pass<4;pass++)for(let i=0;i<members.length;i++)for(let j=i+1;j<members.length;j++){
+    const a=members[i],b=members[j],dx=b.x-a.x,dy=b.y-a.y;
+    const ox=(a.w+b.w)/2-Math.abs(dx),oy=(a.h+b.h)/2-Math.abs(dy);
+    if(ox<=0||oy<=0)continue;
+    const allowed=Math.min(a.w*a.h,b.w*b.h)*.14;
+    if(ox*oy<=allowed)continue;
+    const sx=ox-allowed/oy,sy=oy-allowed/ox;
+    if(sx<sy){const v=(dx>=0?1:-1)*sx*.52;a.x-=v;b.x+=v;}
+    else{const v=(dy>=0?1:-1)*sy*.52;a.y-=v;b.y+=v;}
+  }
 }
 function cineLayout(w,h){
   const ratio=w/h,wide=ratio>=1,key=[A.epoch,ratio.toFixed(3),A.scenes.length].join(':');
@@ -92,9 +151,9 @@ function cineLayout(w,h){
     const x=col*vw*.88+(cineRand(k+110)-.5)*vw*.15+(row%2?.036:-.036)*vw;
     const y=row*vh*.84+(cineRand(k+210)-.5)*vh*.12;
     const box={x:x-vw*.357,y:y-vh*.357,w:vw*.714,h:vh*.714};
-    const slots=cineSlots(s.items,box,wide);
+    const photoPile=s.items.every(m=>m.type==='photo'),slots=cineSlots(s.items,box,wide,k);
     const members=s.items.map((m,j)=>{
-      const q=objects.length,fit=cineFit(m,slots[j]),sign=(j+k)%2?1:-1,tilt=sign*(.047+cineRand(q+44)*.105);
+      const q=objects.length,fit=cineFit(m,slots[j]),sign=photoPile?(cineRand(q+901)>.47?1:-1):((j+k)%2?1:-1),tilt=sign*(photoPile?(.055+cineRand(q+44)*.165):(.047+cineRand(q+44)*.105));
       const o={...fit,m,scene:i,ordinal:q,
         x:fit.x+(cineRand(q+64)-.5)*vw*.032,
         y:fit.y+(cineRand(q+82)-.5)*vh*.036,
@@ -102,6 +161,7 @@ function cineLayout(w,h){
         rotation:tilt,zOrder:m.type==='photo'?j:m.type==='note'?8:9};
       objects.push(o);return o;
     });
+    if(photoPile)cineTidyPile(members);
     // Actual bounds of the laid-out cards determine zoom; no reserved space for missing memories.
     const bounds=cineBounds(members),cx=(bounds.l+bounds.r)/2,cy=(bounds.t+bounds.b)/2;
     const z=Math.min(1.40,vw*.88/Math.max(1,bounds.r-bounds.l),vh*.85/Math.max(1,bounds.b-bounds.t));

@@ -28,6 +28,15 @@ with sync_playwright() as p:
    i=page.evaluate("(mode)=>mode==='second'?2:A.scenes.findIndex(s=>s.mode===mode||s.kind===mode)",mode)
    page.evaluate("([i,t])=>{goAlbum(i);A.elapsed=t;drawAlbum();$('albumControls').classList.add('faded')}",[i,t])
    page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-{label}.png'))
+  # Inspect every photo group, not just the first. The layouts must vary, preserve aspect
+  # ratios, and avoid a fixed hero-and-two-thumbnails hierarchy.
+  group_info=page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height);return l.groups.filter(g=>g.members.length>1&&g.members.every(o=>o.m.type==='photo')).map(g=>({i:g.i,n:g.members.length,areaRatio:Math.max(...g.members.map(o=>o.w*o.h))/Math.min(...g.members.map(o=>o.w*o.h)),angles:g.members.map(o=>o.rotation),members:g.members.map(o=>[o.x,o.y,o.w,o.h])}));}""")
+  assert len(group_info)>=3,group_info
+  assert all(g['areaRatio']<3.2 for g in group_info if g['n']==3),group_info
+  for k,group in enumerate(group_info):
+   page.evaluate("(i)=>{goAlbum(i);A.elapsed=4.8;drawAlbum();$('albumControls').classList.add('faded')}",group['i'])
+   page.locator('#albumCanvas').screenshot(path=str(out/f'{width}-pile-{k}.png'))
+  print('Photo piles',[(g['i'],round(g['areaRatio'],2)) for g in group_info],flush=True)
   stats=page.evaluate("({ok:CINE.mosaic.ok,n:CINE.mosaic.unique,expected:A.scenes.find(s=>s.kind==='mosaic').items.length,rms:CINE.mosaic.rms})")
   assert stats['ok'] and stats['n']==stats['expected'],stats
   assert page.evaluate("""()=>{const l=cineLayout($('albumCanvas').width,$('albumCanvas').height),m=CINE.mosaic,a=cineRevealAnchor(l,m);return l.objects.some(o=>Math.abs(o.rotation)>.12)&&a&&m.reserved.get(a.o.m)===a.i&&cineRevealLens(m,390,844,5.08,a).zoom>20&&cineRevealLens(m,390,844,11.4,a).zoom===1;}""")
