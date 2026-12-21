@@ -2,11 +2,12 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const source=html.slice(html.indexOf('async function initManagerCinema(){'),html.indexOf('\ntranslateTyping();',html.indexOf('async function initManagerCinema(){')));
 async function run(aspect,blocked=false){
- const nodes=new Map(),actions=[],listeners=[];let onDisable,finishLoading;
+ const nodes=new Map(),actions=[],listeners=[],created=[];let onDisable,finishLoading;
  function $(id){if(!nodes.has(id)){let disabled=false;nodes.set(id,{id,textContent:'',onclick:()=>actions.push('preview'),classList:{add(){},remove(){}},before(){},get disabled(){return disabled},set disabled(v){disabled=v;onDisable?.();}})}return nodes.get(id);}
  const context=vm.createContext({console,URLSearchParams,URL,Math,String,Error,$,params:new URLSearchParams('cinemaEvent=qa&manager=admin&render='+aspect),location:{href:'https://example.test/',replace(){}},A:{},CINE:{},exitAlbum(){},stopAlbum(){},show(){},albumText(){},exportMime:()=> 'video/mp4',activateCinemaAlbum(){},albumLex:{}});
 
- context.document={createElement(){return {classList:{add(){},remove(){}}}},head:{append(el){el.onload()}}};
+ context.crypto=require('node:crypto').webcrypto;context.TextEncoder=TextEncoder;
+ context.document={createElement(){const el={style:{},classList:{add(){},remove(){}}};created.push(el);return el;},head:{append(el){el.onload()}}};
  context.MutationObserver=class{constructor(fn){this.fn=fn}observe(){onDisable=this.fn}disconnect(){}};
  context.window={addEventListener:(name,cb)=>listeners.push([name,cb]),MemoriCinema:{
   begin:async()=>({status:'rendering',album:'mock'}),verify:async()=>{throw Object.assign(Error('Not uploaded'),{status:422})},
@@ -20,7 +21,7 @@ async function run(aspect,blocked=false){
   if(!blocked)finishLoading=()=>{$('albumInfo').textContent='Tap once to begin with music.';$('albumBegin').disabled=false;};
  };
  context.exportAlbum=(w,h,production)=>actions.push({w,h,production,aspect:context.A.production.aspect});
- context.uploadProduction=()=>{};
+ context.uploadProduction=()=>{};context.recoverProductionRecording=file=>actions.push({recovery:file.name,aspect:context.A.production.aspect});
  vm.runInContext(source,context);
  await context.initManagerCinema();
  assert.equal($('albumBegin').disabled,true);
@@ -31,5 +32,13 @@ async function run(aspect,blocked=false){
  assert.match($('albumInfo').textContent,/approximately 1 minutes/);
  $('albumBegin').onclick();
  assert.deepEqual(actions,[{w:0,h:0,production:true,aspect}]);
+ const fileInput=created.find(el=>el.type==='file');assert.ok(fileInput);
+ fileInput.files=[{name:'different-event.mp4',size:10000}];fileInput.onchange();
+ assert.match($('albumInfo').textContent,/exact event and format/);
+ assert.equal(actions.length,1);
+ assert.match(context.A.production.recoveryName,/^Memori-recovery-[0-9a-f]{24}-(portrait|landscape)\.mp4$/);
+ fileInput.files=[{name:context.A.production.recoveryName,size:10000}];fileInput.onchange();
+ assert.deepEqual(actions[1],{recovery:context.A.production.recoveryName,aspect});
+
 }
 (async()=>{await run('portrait');await run('landscape');await run('portrait',true);console.log('Render entry regression: asynchronous readiness, both production formats, and failed-media gate passed.');})().catch(e=>{console.error(e);process.exitCode=1;});

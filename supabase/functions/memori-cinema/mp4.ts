@@ -3,9 +3,24 @@
 // dimensions and referenced media extents. This is not a full codec decoder.
 export const MAX_VIDEO=45_000_000;
 type Box={type:string,start:number,data:number,end:number};
-type Track={id:number,type:string,scale:number,width:number,height:number,codec:string,end:number,samples:number,bytes:number,defaultDuration:number,defaultSize:number};
+type Track={id:number,type:string,scale:number,width:number,height:number,codec:string,end:number,samples:number,bytes:number,defaultDuration:number,defaultSize:number,lastDurationPos:number,lastDuration:number};
 const bad=(reason="container_structure")=>{throw Error(reason)};
 export function verifyMP4(bytes:Uint8Array,aspect:string,minSeconds=10){
+ return inspectMP4(bytes,aspect,minSeconds,false).meta;
+}
+// Repair only a tiny overlap caused when the browser estimates the final sample
+// duration in a fragment. The next fragment's absolute timestamp is authoritative.
+// Encoded media, sample count, codec, and timestamps are never replaced; the
+// corrected copy must pass the exact same non-repairing verifier as the server.
+export function normalizeMP4(input:Uint8Array,aspect:string,minSeconds=10){
+ try{return {bytes:input,meta:verifyMP4(input,aspect,minSeconds),repairs:0}}
+ catch(error){if(!(error instanceof Error)||error.message!=="fragment_time")throw error;}
+ const bytes=new Uint8Array(input);
+ const {repairs}=inspectMP4(bytes,aspect,minSeconds,true);
+ return {bytes,meta:verifyMP4(bytes,aspect,minSeconds),repairs};
+}
+function inspectMP4(bytes:Uint8Array,aspect:string,minSeconds:number,repair:boolean){
+ let repairs=0;
  if(bytes.length<1024||bytes.length>MAX_VIDEO)bad("media_size");
  const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  const u=(p:number)=>{if(p<0||p+4>bytes.length)bad();return d.getUint32(p)};
@@ -42,7 +57,7 @@ export function verifyMP4(bytes:Uint8Array,aspect:string,minSeconds=10){
   if(type==="vide"){if(!["avc1","avc3"].includes(codec))bad("video_codec");require(entry,entry.data,28);width=d.getUint16(entry.data+24);height=d.getUint16(entry.data+26);
     if(width<360||height<360||width>1920||height>1920|| (aspect==="portrait"?height<=width:width<=height))bad("dimensions");
   }else if(codec!=="mp4a")bad("audio_codec");
-  const t:Track={id,type,scale,width,height,codec,end:0,samples:0,bytes:0,defaultDuration:0,defaultSize:0};
+  const t:Track={id,type,scale,width,height,codec,end:0,samples:0,bytes:0,defaultDuration:0,defaultSize:0,lastDurationPos:-1,lastDuration:0};
   const stts=find(st,"stts"),stsz=find(st,"stsz"),offsets=find(st,"stco")||find(st,"co64"),stsc=find(st,"stsc");
   if(stts){require(stts,stts.data,8);const n=u(stts.data+4);if(n>200000)bad();require(stts,stts.data+8,n*8);
    for(let i=0;i<n;i++){const p=stts.data+8+8*i,count=u(p),delta=u(p+4);if(!count||!delta)bad();t.samples+=count;t.end+=count*delta;}
@@ -72,36 +87,57 @@ export function verifyMP4(bytes:Uint8Array,aspect:string,minSeconds=10){
  }
  for(let i=0;i<root.length;i++){
   const moof=root[i];if(moof.type!=="moof")continue;
-  const following=root[i+1];if(!following||following.type!=="mdat")bad();let implicit=following.data;
+  const following=root[i+1];if(!following||following.type!=="mdat")bad("fragment_layout");let implicit=following.data;
+  let populated=0;const usedTracks=new Set<number>();
   for(const traf of children(moof).filter(b=>b.type==="traf")){
    const tr=children(traf),tfhd=need(tr,"tfhd"),tfdt=find(tr,"tfdt");require(tfhd,tfhd.data,8);
-   const flags=u(tfhd.data)&0xffffff,t=tracks.get(u(tfhd.data+4));if(!t)bad();let p=tfhd.data+8;
+   const flags=u(tfhd.data)&0xffffff,t=tracks.get(u(tfhd.data+4));if(!t||usedTracks.has(t.id))bad("fragment_header");usedTracks.add(t!.id);let p=tfhd.data+8;
    let base=moof.start,defDuration=t!.defaultDuration,defSize=t!.defaultSize;
    if(flags&1){require(tfhd,p,8);base=u64(p);p+=8;}
-   if(flags&2){require(tfhd,p,4);if(u(p)!==1)bad();p+=4;}
+   if(flags&2){require(tfhd,p,4);if(u(p)!==1)bad("fragment_header");p+=4;}
    if(flags&8){require(tfhd,p,4);defDuration=u(p);p+=4;}
    if(flags&16){require(tfhd,p,4);defSize=u(p);p+=4;}
    if(flags&32){require(tfhd,p,4);p+=4;}
-   if(flags&0x10000)bad();
+   const runs=tr.filter(b=>b.type==="trun");
+   // A two-track browser muxer can emit an empty audio or video run at a
+   // fragment boundary. It owns no samples and cannot reset a track clock.
+   for(const run of runs)require(run,run.data,8);
+   const hasSamples=runs.some(run=>u(run.data+4)>0);
+   if(!hasSamples)continue;
+   if(flags&0x10000)bad("fragment_header");
    let time=t!.end;
-   if(tfdt){require(tfdt,tfdt.data,8);const v=bytes[tfdt.data];if(v>1)bad();require(tfdt,tfdt.data+4,v?8:4);time=v?u64(tfdt.data+4):u(tfdt.data+4);if(time<t!.end)bad();}
-   for(const run of tr.filter(b=>b.type==="trun")){
-    require(run,run.data,8);const f=u(run.data)&0xffffff,count=u(run.data+4);let p=run.data+8,pos=implicit,size=0,span=0;
-    if(!count||t!.samples+count>300000)bad();
+   if(tfdt){
+    require(tfdt,tfdt.data,8);const v=bytes[tfdt.data];if(v>1)bad("fragment_header");require(tfdt,tfdt.data+4,v?8:4);
+    time=v?u64(tfdt.data+4):u(tfdt.data+4);
+    if(time<t!.end){
+     const overlap=t!.end-time;
+     if(!repair||t!.lastDurationPos<0||overlap>=t!.lastDuration||overlap>t!.scale*.10)bad("fragment_time");
+     // Only correct the previously declared final sample's explicit duration.
+     d.setUint32(t!.lastDurationPos,t!.lastDuration-overlap);
+     t!.lastDuration-=overlap;t!.end=time;repairs++;
+    }
+   }
+   for(const run of runs){
+    const f=u(run.data)&0xffffff,count=u(run.data+4);let p=run.data+8,pos=implicit,size=0,span=0;
+    if(t!.samples+count>300000)bad("fragment_run");
     if(f&1){require(run,p,4);pos=base+d.getInt32(p);p+=4;}
     if(f&4){require(run,p,4);p+=4;}
+    if(!count)continue;
     for(let n=0;n<count;n++){
-      let dur=defDuration,sz=defSize;
-      if(f&0x100){require(run,p,4);dur=u(p);p+=4;}
+      let dur=defDuration,sz=defSize,durationPos=-1;
+      if(f&0x100){require(run,p,4);durationPos=p;dur=u(p);p+=4;}
       if(f&0x200){require(run,p,4);sz=u(p);p+=4;}
       if(f&0x400){require(run,p,4);p+=4;}
       if(f&0x800){require(run,p,4);p+=4;}
-      if(!dur||!sz)bad();span+=dur;size+=sz;
+      if(!dur)bad("sample_duration");if(!sz)bad("fragment_run");span+=dur;size+=sz;
+      t!.lastDurationPos=durationPos;t!.lastDuration=dur;
     }
-    if(pos<following.data||pos+size>following.end||!inMedia(pos,size))bad();implicit=pos+size;t!.samples+=count;t!.bytes+=size;time+=span;
+    if(pos<following.data||pos+size>following.end||!inMedia(pos,size))bad("fragment_payload");
+    implicit=pos+size;t!.samples+=count;t!.bytes+=size;time+=span;populated+=count;
    }
    t!.end=Math.max(t!.end,time);
   }
+  if(!populated)bad("fragment_run");
  }
  const video=[...tracks.values()].find(t=>t.type==="vide")!,audio=[...tracks.values()].find(t=>t.type==="soun")!;
  const seconds=video.end/video.scale,voiceSeconds=audio.end/audio.scale;
@@ -109,7 +145,7 @@ export function verifyMP4(bytes:Uint8Array,aspect:string,minSeconds=10){
  if(voiceSeconds<seconds-3||voiceSeconds>seconds+3)bad("audio_timing");
  if(video.samples/seconds<12)bad("frame_rate");
  if(video.bytes<1024||audio.bytes<1024||video.bytes+audio.bytes>payload)bad("media_payload");
- return {seconds:Math.round(seconds*1000)/1000,width:video.width,height:video.height,frames:video.samples,audioSeconds:voiceSeconds};
+ return {meta:{seconds:Math.round(seconds*1000)/1000,width:video.width,height:video.height,frames:video.samples,audioSeconds:voiceSeconds},repairs};
 }
 
 export const videoErrorMessages:Record<string,string>={
@@ -123,6 +159,12 @@ export const videoErrorMessages:Record<string,string>={
  media_size:"The video is empty or exceeds the storage limit.",
  size:"The video exceeds the storage limit.",
  media_payload:"The MP4 did not contain complete audio and video samples.",
+ fragment_time:"Two recording segments have overlapping timestamps.",
+ fragment_layout:"The recording has an unsupported fragment layout.",
+ fragment_header:"A recording segment has an invalid track header.",
+ fragment_run:"A recording segment contains invalid samples.",
+ sample_duration:"A recording sample has an invalid duration.",
+ fragment_payload:"A recording segment references missing media.",
  container_structure:"The MP4 structure is incomplete or unsupported."
 };
 export function explainVideoError(error:unknown){

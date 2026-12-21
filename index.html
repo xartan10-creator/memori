@@ -900,7 +900,7 @@ async function testProductionEncoder(w,h,fps,videoBits,audioBits,job){
     timer=setTimeout(()=>{if(rec.state!=='inactive')rec.stop();},2100);
    });
    if(job.cancelled||A.export!==job||document.hidden)throw Error('Video preparation interrupted.');
-   check.verifyMP4(new Uint8Array(await blob.arrayBuffer()),A.production.aspect,1);
+   check.normalizeMP4(new Uint8Array(await blob.arrayBuffer()),A.production.aspect,1);
    return mime;
   }catch(e){failure=check.explainVideoError(e).message;}
   finally{clearTimeout(timer);clearTimeout(deadline);clearInterval(tick);if(rec&&rec.state!=='inactive')try{rec.stop()}catch{};if(osc)try{osc.stop();osc.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());canvas.width=canvas.height=1;}
@@ -912,6 +912,14 @@ async function localVideoCheck(blob,expected){
  try{await new Promise((ok,bad)=>{const timer=setTimeout(()=>bad(Error('Could not decode the generated video.')),15000);v.onloadeddata=()=>{clearTimeout(timer);v.videoWidth&&v.videoHeight?ok():bad(Error('No video frames'));};v.onerror=()=>{clearTimeout(timer);bad(Error('Generated video is unreadable.'));};v.src=url;v.load();});
  if(Number.isFinite(v.duration)&&Math.abs(v.duration-expected)>Math.max(3,expected*.035))throw Error('Video duration did not match the full film.');
  }finally{v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}
+}
+function keepUnverifiedRecording(blob,error){
+ // Keep a manager-only local recovery copy, never publish an unverified file.
+ if(A.downloadUrl)URL.revokeObjectURL(A.downloadUrl);A.downloadUrl=URL.createObjectURL(blob);
+ const link=$('exportLink');link.href=A.downloadUrl;link.download=A.production.recoveryName||'Memori-unverified-'+A.production.aspect+'.mp4';link.textContent='Save local recovery copy';link.classList.remove('hidden');
+ const check=window.MemoriMP4;const code=error?.result?.code||error?.code||error?.message||'';
+ const message=check?.videoErrorMessages?.[code]||error?.message||'The video could not be verified.';
+ $('exportStatus').textContent=message+(check?.videoErrorMessages?.[code]?' ['+code+']':'')+' Your completed recording is available as a private recovery copy. It is not published.';
 }
 async function uploadProduction(){
  const p=A.production;if(!p?.blob||p.uploading)return;p.uploading=true;const retry=$('exportUploadRetry'),status=$('exportStatus');retry.classList.add('hidden');$('exportCancel').disabled=true;
@@ -925,25 +933,60 @@ async function uploadProduction(){
   const verified=await window.MemoriCinema.verify(p.id,p.job.album,p.expected);
   if(verified.status!=='ready')throw Error(uploaded?'Verification incomplete. Retry.':'Upload interrupted. Retry the same file.');
   status.textContent='Video verified and saved. The dashboard will update automatically.';
-  p.blob=null;p.done=true;$('renderRetry')?.classList.add('hidden');$('exportCancel').textContent='Back to dashboard';$('exportCancel').onclick=exitAlbum;
+  if(A.downloadUrl){URL.revokeObjectURL(A.downloadUrl);A.downloadUrl='';$('exportLink').classList.add('hidden');}p.blob=null;p.done=true;$('renderRetry')?.classList.add('hidden');$('exportCancel').textContent='Back to dashboard';$('exportCancel').onclick=exitAlbum;
  }catch(e){
-  if(e.status===422){p.blob=null;$('renderRetry')?.classList.add('hidden');status.textContent=e.message+' Return to the dashboard to regenerate.';$('exportCancel').textContent='Back to dashboard';$('exportCancel').onclick=exitAlbum;}
-  else{status.textContent=e.message||'Upload interrupted. Retry the same file.';retry.classList.remove('hidden');}
+  if(e.status===422){keepUnverifiedRecording(p.blob,e);p.blob=null;$('renderRetry')?.classList.add('hidden');$('exportCancel').textContent='Back to dashboard';$('exportCancel').onclick=exitAlbum;}
+  else{keepUnverifiedRecording(p.blob,e);status.textContent='Upload or verification interrupted. Retry upload, or save the private recovery copy before leaving.';retry.classList.remove('hidden');}
  }finally{p.uploading=false;$('exportCancel').disabled=false;}
 }
+async function prepareRecordingAudio(production){
+ await A.ctx.resume();
+ if(production&&A.ctx.state!=='running')throw Error('Audio is unavailable. Retry in an active desktop tab.');
+ if(production){for(const cue of Object.values(CINE_CUE)){if(!CINE.buffers.has(cue))CINE.buffers.set(cue,await A.ctx.decodeAudioData((await CINE.audioBytes.get(cue)).slice(0)));}}
+ for(const sc of A.scenes.filter(x=>x.kind==='tape')){const m=sc.items[0];if(m.sampleTone)continue;if(!m.albumAudio){const res=await fetch(m.data);if(!res.ok)throw Error('Audio decode failed');m.albumAudio=await A.ctx.decodeAudioData(await res.arrayBuffer());}sc.duration=sc.budget?Math.min(sc.budget,Math.max(4.8,m.albumAudio.duration+2.2)):Math.max(3,m.albumAudio.duration+1);}
+ return A.scenes.reduce((sum,sc)=>sum+sc.duration,0);
+}
+async function finishProductionRecording(blob,expected){
+ const p=A.production;p.checking=true;$('renderRetry')?.setAttribute('disabled','');$('exportCancel').disabled=true;$('exportStatus').textContent='Checking the completed MP4…';
+ try{
+  if(blob.size>45000000||!blob.size)throw Error('media_size');
+  const checked=window.MemoriMP4.normalizeMP4(new Uint8Array(await blob.arrayBuffer()),p.aspect);
+  if(Math.abs(checked.meta.seconds-expected)>Math.max(3,expected*.035))throw Error('duration_mismatch');
+  const verifiedBlob=new Blob([checked.repairs?checked.bytes:blob],{type:'video/mp4'});
+  await localVideoCheck(verifiedBlob,expected);
+  if(A.downloadUrl){URL.revokeObjectURL(A.downloadUrl);A.downloadUrl='';$('exportLink').classList.add('hidden');}
+  p.expected=expected;p.blob=verifiedBlob;await uploadProduction();
+ }catch(e){keepUnverifiedRecording(blob,e);}
+ finally{p.checking=false;$('renderRetry')?.removeAttribute('disabled');$('exportCancel').disabled=false;}
+}
+async function recoverProductionRecording(file){
+ const p=A.production;if(!p||p.checking||p.uploading||p.done||A.export)return;
+ // Recovery filenames are tied to the frozen collection, orientation and
+ // appearance. This prevents an accidental selection of a different event.
+ const stem=p.recoveryName?.replace(/\.mp4$/,'');
+ if(!stem||!(file.name===p.recoveryName||file.name.replace(/ \(\d+\)\.mp4$/,'.mp4')===p.recoveryName)){
+  $('albumInfo').textContent='Select a Memori recovery copy for this exact event and format.';return;
+ }
+ if(!file.size||file.size>45000000){$('albumInfo').textContent='The recovery copy is empty or exceeds 45 MB.';return;}
+ p.checking=true;$('exportCancel').disabled=true;$('renderRetry')?.setAttribute('disabled','');$('exportStatus').textContent='Checking your saved recovery copy…';
+ try{
+  if(!ensureAlbumAudio()||!A.dest)throw Error('Audio is unavailable. Use an active desktop browser.');
+  const expected=await prepareRecordingAudio(true);
+  await A.ctx.suspend();
+  await finishProductionRecording(file,expected);
+ }catch(e){keepUnverifiedRecording(file,e);}
+ finally{p.checking=false;$('renderRetry')?.removeAttribute('disabled');$('exportCancel').disabled=false;}
+}
 async function exportAlbum(w,h,production=false){
- if(A.export||A.production?.uploading)return;const c=$('albumCanvas');let mime=exportMime(production);
+ if(A.export||A.production?.uploading||A.production?.checking)return;const c=$('albumCanvas');let mime=exportMime(production);
  if(!mime||!c.captureStream||!ensureAlbumAudio()||!A.dest){$('exportStatus').textContent=production?'Use a recent desktop Chrome, Edge or Safari that supports H.264/AAC MP4 recording.':albumWords()[33];return;}
  const epoch=A.epoch;let stream,rec;
  try{
   $('exportStatus').textContent=production?'Preparing audio and video…':albumWords()[30];$('exportPortrait').disabled=$('exportLandscape').disabled=true;
   const state={index:A.index,elapsed:A.elapsed,started:A.started,width:c.width,height:c.height};A.export={state,rec:null,stream:null,chunks:[],bytes:0,cancelled:false,epoch,production,completed:false};
-  await A.ctx.resume();
-  if(production&&A.ctx.state!=='running')throw Error('Audio is unavailable. Retry in an active desktop tab.');
-  if(production){for(const cue of Object.values(CINE_CUE)){if(!CINE.buffers.has(cue))CINE.buffers.set(cue,await A.ctx.decodeAudioData((await CINE.audioBytes.get(cue)).slice(0)));}}
-  for(const sc of A.scenes.filter(x=>x.kind==='tape')){const m=sc.items[0];if(m.sampleTone)continue;if(!m.albumAudio){const res=await fetch(m.data);if(!res.ok)throw Error('Audio decode failed');m.albumAudio=await A.ctx.decodeAudioData(await res.arrayBuffer());}sc.duration=sc.budget?Math.min(sc.budget,Math.max(4.8,m.albumAudio.duration+2.2)):Math.max(3,m.albumAudio.duration+1);}
+  const expected=await prepareRecordingAudio(production);
   if(!A.export||A.export.epoch!==epoch||A.epoch!==epoch)return;
-  const expected=A.scenes.reduce((sum,sc)=>sum+sc.duration,0);let videoBits=4500000,audioBits=128000,fps=30;
+  let videoBits=4500000,audioBits=128000,fps=30;
   if(production){
    A.production.expected=expected;audioBits=96000;videoBits=Math.max(300000,Math.min(4500000,Math.floor(38000000*8*(A.production.quality||1)/expected)-audioBits));fps=24;
    const long=videoBits>=2300000?1920:videoBits>=540000?1280:960;const short=long===1920?1080:long===1280?720:540;
@@ -964,10 +1007,7 @@ async function exportAlbum(w,h,production=false){
    if(production&&!job.completed){abortExport(true);return;}
    const type=rec.mimeType||mime,blob=new Blob(job.chunks,{type});if(!blob.size){abortExport(true);return}
    if(production){
-    restoreExport(job);$('exportStatus').textContent='Checking the completed MP4…';
-    try{if(!type.includes('mp4')||blob.size>45000000)throw Error('MP4 exceeds the storage limit.');const meta=window.MemoriMP4.verifyMP4(new Uint8Array(await blob.arrayBuffer()),A.production.aspect);if(Math.abs(meta.seconds-expected)>Math.max(3,expected*.035))throw Error('duration_mismatch');await localVideoCheck(blob,expected);A.production.blob=blob;await uploadProduction();}
-    catch(e){$('exportStatus').textContent=window.MemoriMP4.videoErrorMessages[e.message]||e.message||'Video could not be verified. Retry generation.';$('exportPortrait').disabled=$('exportLandscape').disabled=false;}
-    return;
+    restoreExport(job);await finishProductionRecording(blob,expected);return;
    }
    if(A.downloadUrl)URL.revokeObjectURL(A.downloadUrl);A.downloadUrl=URL.createObjectURL(blob);const link=$('exportLink');link.href=A.downloadUrl;link.download='Memori-'+A.name.replace(/[^\p{L}\p{N}-]+/gu,'-')+(type.includes('mp4')?'.mp4':'.webm');link.textContent=albumWords()[32]+' · '+(type.includes('mp4')?'MP4':'WebM');link.classList.remove('hidden');$('exportStatus').textContent=albumWords()[32];restoreExport(job);
   };
@@ -1014,15 +1054,15 @@ translateOrganizer();
 async function initManagerCinema(){
  const mode=params.get('manager')==='organizer'?'organizer':'admin',id=params.get('cinemaEvent'),aspect=params.get('render');
  const returnTo=new URL(mode+'/',location.href);returnTo.searchParams.set('event',id);returnTo.searchParams.set('tab','reveal');
- exitAlbum=function(){if((A.export||A.production?.uploading)&&!confirm('Video preparation is in progress. Leave this page?'))return;stopAlbum();location.replace(returnTo.href);};
+ exitAlbum=function(){if((A.export||A.production?.uploading||A.production?.checking)&&!confirm('Video preparation is in progress. Leave this page?'))return;stopAlbum();location.replace(returnTo.href);};
  show('album');$('albumEntry').classList.remove('hidden');$('albumControls').classList.add('hidden');$('albumBegin').disabled=true;
  A.preview=true;A.sample=false;albumText();$('albumInfo').textContent='Loading your event…';
  const script=src=>new Promise((resolve,reject)=>{const el=document.createElement('script');el.src=src;el.onload=resolve;el.onerror=()=>reject(Error('Cinema could not load.'));document.head.append(el)});
  try{
-   await script('manage/app.js?v=cinema12');
+   await script('manage/app.js?v=cinema123');
    if(['portrait','landscape'].includes(aspect)){
     if(!exportMime(true)||!$('albumCanvas').captureStream)throw Error('Use a recent desktop browser that supports MP4 recording.');
-    await script('album/mp4-check.js?v=122');
+    await script('album/mp4-check.js?v=123');
     $('albumInfo').textContent='Reserving private video storage…';
     let job=await window.MemoriCinema.begin(id,aspect);
     if(job.status!=='ready'){
@@ -1034,6 +1074,11 @@ async function initManagerCinema(){
    }
    const result=await window.MemoriCinema.load(id);
    if(!result.memories.length)throw Error('There are no verified memories yet.');
+   if(A.production){
+    const snapshot=JSON.stringify({id,aspect,event:{title:result.event.title,date:result.event.event_date},appearance:result.settings.appearance,cinema:result.cinema,memories:result.memories});
+    const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(snapshot)))).map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,24);
+    A.production.recoveryName='Memori-recovery-'+fingerprint+'-'+aspect+'.mp4';
+   }
    eventName=result.event.title;$('eventTitle').textContent=eventName;$('dateInput').value=result.event.event_date;
    const lang=result.settings.appearance?.locale;if(lang&&albumLex[lang]){$('lang').value=lang;$('lang').onchange();}
    await script('album/magic.js?v=2');await script('album/cinema.js?v=12');activateCinemaAlbum();
@@ -1045,15 +1090,25 @@ async function initManagerCinema(){
     // Image loading can finish before the cinema's asynchronous atlas warm-up.
     // Bind the production action even while Begin is temporarily disabled; the
     // cinema alone controls readiness, including failure to load private media.
-    const renderNow=()=>{if($('albumBegin').disabled||A.export||A.production.uploading||A.production.done)return;$('albumEntry').classList.add('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.remove('hidden');$('exportTitle').textContent='Prepare '+(aspect==='portrait'?'phone':'projector')+' MP4';$('exportHelp').textContent='Keep this tab open and visible until upload and verification finish.';$('exportPortrait').classList.add('hidden');$('exportLandscape').classList.add('hidden');$('exportCancel').textContent='Cancel / back';$('exportUploadRetry').onclick=uploadProduction;const retry=document.createElement('button');retry.id='renderRetry';retry.textContent='Retry generation';retry.onclick=()=>{if(!A.export&&!A.production.uploading&&!A.production.done&&!A.production.blob)exportAlbum(0,0,true);};if(!$('renderRetry'))$('exportCancel').before(retry);exportAlbum(0,0,true);};
+    const openRenderPanel=()=>{$('albumEntry').classList.add('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.remove('hidden');$('exportTitle').textContent='Prepare '+(aspect==='portrait'?'phone':'projector')+' MP4';$('exportHelp').textContent='Keep this tab open and visible until upload and verification finish.';$('exportPortrait').classList.add('hidden');$('exportLandscape').classList.add('hidden');$('exportCancel').textContent='Cancel / back';$('exportUploadRetry').onclick=uploadProduction;const retry=document.createElement('button');retry.id='renderRetry';retry.textContent='Retry generation';retry.onclick=()=>{if(!A.export&&!A.production.uploading&&!A.production.checking&&!A.production.done&&!A.production.blob)exportAlbum(0,0,true);};if(!$('renderRetry'))$('exportCancel').before(retry);};
+    const renderNow=()=>{if($('albumBegin').disabled||A.export||A.production.uploading||A.production.checking||A.production.done)return;openRenderPanel();exportAlbum(0,0,true);};
+    const recoveryButton=document.createElement('button');recoveryButton.type='button';recoveryButton.textContent='Resume saved recovery copy';recoveryButton.style.background='transparent';recoveryButton.style.color='#f4eddf';recoveryButton.style.border='none';
+    const recoveryFile=document.createElement('input');recoveryFile.type='file';recoveryFile.accept='video/mp4,.mp4';recoveryFile.hidden=true;
+    $('albumBack').before(recoveryButton,recoveryFile);
+    recoveryButton.onclick=()=>{if(!$('albumBegin').disabled&&!A.export&&!A.production.checking&&!A.production.uploading&&!A.production.done){recoveryFile.value='';recoveryFile.click();}};
+    recoveryFile.onchange=()=>{const file=recoveryFile.files?.[0];if(!file||$('albumBegin').disabled)return;
+     const exact=A.production.recoveryName;if(file.name!==exact&&file.name.replace(/ \(\d+\)\.mp4$/,'.mp4')!==exact){$('albumInfo').textContent='Select a Memori recovery copy for this exact event and format.';return;}
+     if(!file.size||file.size>45000000){$('albumInfo').textContent='The recovery copy is empty or exceeds 45 MB.';return;}
+     openRenderPanel();recoverProductionRecording(file);
+    };
     const begin=$('albumBegin');begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';begin.onclick=renderNow;
     $('albumPreviewFlag').textContent='Private video preparation';
-    const showRenderReady=()=>{if(begin.disabled)return;begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload.';};
+    const showRenderReady=()=>{recoveryButton.disabled=begin.disabled;if(begin.disabled)return;begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload.';};
     // The atlas can enable Begin after this function returns. Refresh its help
     // only on readiness; never enable a failed or incomplete private collection.
     const readiness=new MutationObserver(showRenderReady);readiness.observe(begin,{attributes:true,attributeFilter:['disabled']});showRenderReady();
     window.addEventListener('pagehide',()=>readiness.disconnect(),{once:true});
-    window.addEventListener('beforeunload',e=>{if(A.export||A.production.uploading){e.preventDefault();e.returnValue='';}});
+    window.addEventListener('beforeunload',e=>{if(A.export||A.production.uploading||A.production.checking){e.preventDefault();e.returnValue='';}});
    }
    if(!$('albumBegin').disabled&&params.get('presentation')==='1'){
      const begin=beginAlbum;beginAlbum=function(){if(A.started)return;albumFullscreen();begin();};
