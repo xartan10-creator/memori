@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import QRCode from 'qrcode';
 import { PROJECT_URL, PUBLIC_KEY } from './config.js';
+import { requestJSON } from './network.js';
+import { capacityEstimate, MEDIA_BUDGET, MONTHLY_UNCACHED, VIDEO_MAX } from './capacity.js';
 
 const cinemaParams=new URLSearchParams(location.search), cinemaMode=!document.body.dataset.mode&&cinemaParams.has('cinemaEvent');
 const requestedMode=cinemaParams.get('manager');
@@ -16,15 +18,15 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmtDate=v=>v?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(v)):'Not scheduled';
 const dateOnly=v=>v?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'}).format(new Date(v+'T00:00:00Z')):'';
 const statusLabel=v=>({upcoming:'Upcoming',collecting:'Collecting',preparing:'Preparing',revealed:'Revealed',archived:'Archived'}[v]||v);
-const bytes=v=>{let n=Number(v||0),i=0;while(n>=1024&&i<3){n/=1024;i++}return n.toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+['B','KB','MB','GB'][i]};
+const bytes=v=>{let n=Number(v||0),i=0;while(n>=1000&&i<3){n/=1000;i++}return n.toLocaleString(undefined,{maximumFractionDigits:i?1:0})+' '+['B','KB','MB','GB'][i]};
 const localTime=v=>{if(!v)return '';const d=new Date(v);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)};
 const humanError=e=>e?.message||'The request could not be completed. Please try again.';
 const unwrap=({data,error})=>{if(error)throw error;return data;};
 const rpc=async(name,args)=>unwrap(await client.rpc(name,args));
 async function cinemaRequest(action,event,extra={},body){
  const session=unwrap(await client.auth.getSession()).session;if(!session)throw Error('Sign in again.');
- const res=await fetch(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+session.access_token,'x-memori-action':action,'x-memori-event':event,...extra},body});
- let result;try{result=await res.json();}catch{throw Error('Cinema service unavailable. Retry.');}
+ const {response:res,data:result}=await requestJSON(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+session.access_token,'x-memori-action':action,'x-memori-event':event,...extra},body},action==='verify'?150000:30000);
+ if(!result)throw Error('Cinema service unavailable. Retry.');
  if(!res.ok)throw Object.assign(Error(result.error||'Cinema request failed.'),{status:res.status,result});return result;
 }
 async function portraitJPEG(file){
@@ -63,7 +65,7 @@ async function authenticate(){
   if(!authenticated||authenticated.is_anonymous||!authenticated.email_confirmed_at)throw Error('A verified email account is required.');
   if(admin){const row=unwrap(await client.from('admins').select('user_id').eq('user_id',authenticated.id).maybeSingle());if(!row)throw Error('This account is not a Memori administrator.');}
   user=authenticated;account.textContent=user.email;logout.hidden=false;
-  app.innerHTML='<div class="wrap stack"><div class="row between"><div><span class="role">'+(admin?'Memori administration':'Organizer dashboard')+'</span><h1>'+(admin?'Events':'Your events')+'</h1><p class="muted" id="event-summary">Loading events…</p></div>'+(admin?'<button id="create" class="primary">+ New event</button>':'')+'</div><p class="notice" id="message" role="status" hidden></p><div class="layout"><aside class="stack"><div class="row between"><h3>'+(admin?'All events':'Assigned events')+'</h3><button id="reload">Refresh</button></div><div id="events" class="events"></div></aside><section id="detail" class="detail"></section></div><p class="foot">Memori V1.0 · Development preview</p></div>';
+  app.innerHTML='<div class="wrap stack"><div class="row between"><div><span class="role">'+(admin?'Memori administration':'Organizer dashboard')+'</span><h1>'+(admin?'Events':'Your events')+'</h1><p class="muted" id="event-summary">Loading events…</p></div>'+(admin?'<button id="create" class="primary">+ New event</button>':'')+'</div><p class="notice" id="message" role="status" hidden></p><div class="layout"><aside class="stack"><div class="row between"><h3>'+(admin?'All events':'Assigned events')+'</h3><button id="reload">Refresh</button></div><div id="events" class="events"></div></aside><section id="detail" class="detail"></section></div><p class="foot">Memori V1.3.2 · Test release</p></div>';
   if(admin)$('create').onclick=createEvent;
   $('reload').onclick=()=>refresh(true);
   await refresh(true);
@@ -120,6 +122,7 @@ function updateLive(){
  if($('detail-status'))$('detail-status').textContent=statusLabel(e.status);
  if($('stats'))$('stats').innerHTML=statHTML(s);
  if($('stored'))$('stored').textContent=bytes(Number(s.contribution_bytes)+Number(s.album_bytes));
+ if($('capacity-guests'))updateCapacity();
  if($('pending'))$('pending').textContent=s.pending+' pending · '+s.failed+' failed · '+s.removed+' removed';
  if($('last-sync'))$('last-sync').textContent='Updated '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
  if($('cinema-preview'))$('cinema-preview').disabled=!(s.photos+s.notes+s.tapes);
@@ -145,9 +148,22 @@ function drawDetail(){
 }
 function overview(){
  const {event:e,settings:s}=detailData;
- $('pane').innerHTML='<div class="panel stack"><h2>Collection</h2><p class="muted">The guest count includes registered attendees. Contributors have at least one verified memory.</p><div class="grid3"><div><small>Photos per guest</small><h2>'+esc(s.photo_limit??'Unlimited')+'</h2></div><div><small>Notes per guest</small><h2>'+esc(s.note_limit??'Unlimited')+'</h2></div><div><small>Tapes per guest</small><h2>'+esc(s.tape_limit??'Unlimited')+'</h2></div></div><div class="divider"><strong id="pending"></strong></div><div class="row"><button id="start-now" class="primary">Start collection</button><button id="prepare-now">Close collection</button></div></div><div class="panel stack"><h2>Recorded media</h2><div class="row between"><h1 id="stored">—</h1><small>Contribution and album bytes</small></div><p class="muted">Recorded and reserved media bytes, including retained removed media. The development project stops accepting new media at 800 MB total; this is not a provider billing meter.</p></div><div class="panel stack"><h2>Reveal schedule</h2><p>Collection closes: '+esc(fmtDate(e.collection_closes_at))+'</p><p>Album reveal: '+esc(fmtDate(e.scheduled_reveal_at))+'</p>'+(e.guest_access_until?'<p>Guest access ends: '+esc(fmtDate(e.guest_access_until))+'</p>':'')+'</div>';
+ $('pane').innerHTML='<div class="panel stack"><h2>Collection</h2><p class="muted">The guest count includes registered attendees. Contributors have at least one verified memory.</p><div class="grid3"><div><small>Photos per guest</small><h2>'+esc(s.photo_limit??'Unlimited')+'</h2></div><div><small>Notes per guest</small><h2>'+esc(s.note_limit??'Unlimited')+'</h2></div><div><small>Tapes per guest</small><h2>'+esc(s.tape_limit??'Unlimited')+'</h2></div></div><div class="divider"><strong id="pending"></strong></div><div class="row"><button id="start-now" class="primary">Start collection</button><button id="prepare-now">Close collection</button></div></div><div class="panel stack"><h2>Recorded media</h2><div class="row between"><h1 id="stored">—</h1><small>Contribution and album bytes</small></div><p class="muted">This event’s recorded and reserved media, including retained removed media. The 800 MB collection and video budget is shared across all events. This is not a provider usage meter.</p><details class="divider"><summary>Plan event capacity</summary><div class="stack capacity"><label>Expected contributing guests<input id="capacity-guests" type="number" min="0" max="100000" step="1" value="'+esc(Math.max(100,Number(detailData.stats.guests||0)))+'"></label><p class="muted">Worst case: everyone uses their full photo and voice allowance and both videos need 45 MB each. Check your actual project usage before accepting guests.</p><div id="capacity-output" aria-live="polite"></div></div></details></div><div class="panel stack"><h2>Reveal schedule</h2><p>Collection closes: '+esc(fmtDate(e.collection_closes_at))+'</p><p>Album reveal: '+esc(fmtDate(e.scheduled_reveal_at))+'</p>'+(e.guest_access_until?'<p>Guest access ends: '+esc(fmtDate(e.guest_access_until))+'</p>':'')+'</div>';
+ $('capacity-guests').oninput=updateCapacity;updateCapacity();
  $('start-now').onclick=()=>transition('start','Start accepting memories for this event?');
  $('prepare-now').onclick=()=>transition('prepare','Close guest contributions and enter preparation? This cannot be undone from the dashboard.');
+}
+function updateCapacity(){
+ const field=$('capacity-guests'),box=$('capacity-output');if(!field||!box||!detailData)return;
+ const s=detailData.settings,phone=detailData.albums.find(a=>a.aspect==='portrait'&&a.status==='ready');
+ const n=field.value===''?NaN:Number(field.value),p=capacityEstimate(s,n,phone?.media_bytes||VIDEO_MAX);
+ if(!p){box.textContent='Enter a whole number of guests.';return;}
+ const fmt=value=>value===null?'No finite estimate':bytes(value);
+ const rows=[['Maximum media + both films',fmt(p.total)],['One phone viewing per guest',bytes(p.filmTraffic)],['One viewing + one download per guest',bytes(p.playAndDownload)]];
+ box.innerHTML='<div class="stack">'+rows.map(([label,value])=>'<div class="row between line"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join('')+
+ '<p class="muted">Free-plan planning limits: '+bytes(MEDIA_BUDGET)+' shared media budget; '+bytes(MONTHLY_UNCACHED)+' monthly uncached traffic. Signed videos and other requests also use transfer. Estimates exclude other events, repeated plays and database use.</p>'+
+ (p.exceedsStorage?notice(p.total===null?'Unlimited media limits make the storage requirement unpredictable. Set a finite allowance.':'This event alone could exceed the shared media budget. Reduce guest limits or arrange capacity before collection.',true):'')+
+ (p.exceedsTransfer?notice('A viewing and download per guest could exceed the monthly uncached allowance. Plan delivery before revealing.',true):'')+'</div>';
 }
 function invitation(){
  const url=new URL('../invite/',location.href);url.searchParams.set('event',detailData.event.join_code);const target=url.href;

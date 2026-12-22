@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.join(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const catalogs=['liveWords','returnWords','guestFilmWords','galleryWords','tr','welcomeWords','captureWords','tapeText','tapeReviewText','polishWords','typingWords','albumLex','orgLex'];
+const catalogs=['liveWords','saveFailureWords','returnWords','guestFilmWords','galleryWords','tr','welcomeWords','captureWords','tapeText','tapeReviewText','polishWords','typingWords','albumLex','orgLex'];
 const ctx=vm.createContext({});
 for(const name of catalogs){
  const start=html.indexOf('const '+name+'=');
@@ -24,4 +24,4 @@ const cine=fs.readFileSync(path.join(root,'album/cinema.js'),'utf8');
 assert.ok(cine.includes('Krijuar me ndihmën tuaj.'));
 const magic=fs.readFileSync(path.join(root,'album/magic.js'),'utf8');
 assert.ok(magic.includes('Një zë që mbetet'));
-console.log('All 13 catalogs have complete nonempty copy in all four locales; Albanian wording and placeholders verified.');
+console.log('All 14 catalogs have complete nonempty copy in all four locales; Albanian wording and placeholders verified.');

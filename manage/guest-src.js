@@ -1,5 +1,6 @@
 import {createClient} from '@supabase/supabase-js';
 import {PROJECT_URL,PUBLIC_KEY} from './config.js';
+import {requestJSON} from './network.js';
 const KEY='memori-guest-v1', DB='memori-outbox-v1', STATE_DB='memori-guest-state-v1', LAST_EVENT='memori-last-event';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unwrap=({data,error})=>{if(error)throw error;return data};
@@ -121,8 +122,8 @@ async function albums(){
 async function albumUrl(id,download=false){
  if(!guest||!albumOpen()||!uuid.test(id))throw Error('Album unavailable.');
  const sessionNow=unwrap(await sb.auth.getSession()).session;if(!sessionNow||sessionNow.user.id!==session.user.id)throw Error('Session unavailable.');
- const response=await fetch(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+sessionNow.access_token,'x-memori-action':'url','x-memori-event':event.id,'x-memori-album':id,'x-memori-download':download?'1':'0'}});
- const data=await response.json();if(!response.ok||!data.url)throw Error('Video unavailable.');return data.url;
+ const {response,data}=await requestJSON(PROJECT_URL+'/functions/v1/memori-cinema',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+sessionNow.access_token,'x-memori-action':'url','x-memori-event':event.id,'x-memori-album':id,'x-memori-download':download?'1':'0'}},20000);
+ if(!response.ok||!data?.url)throw Error('Video unavailable.');return data.url;
 }
 async function imageBlob(input){
  const isCanvas=input instanceof HTMLCanvasElement;
@@ -153,11 +154,19 @@ async function send(row){
  try{
   const blob=blobOf(row);
   let current=unwrap(await sb.auth.getSession()).session;if(!current||current.user.id!==row.user)throw Error('Session unavailable');
-  let response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'Content-Type':blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:blob,signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(60000):undefined});
-  if(response.status===401){const updated=unwrap(await sb.auth.refreshSession()).session;if(!updated||updated.user.id!==row.user)throw Error('Session unavailable');response=await fetch(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+updated.access_token,'Content-Type':blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:blob,signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(60000):undefined});}
-  let result;try{result=await response.json();}catch{throw Error('Network interrupted');}
-  if(response.ok&&result.status==='ready'){await remove(row.id);return {status:'saved',kind:row.kind,id:result.id};}
-  if([400,403,409,413].includes(response.status)){await remove(row.id);return {status:'rejected',kind:row.kind,error:result.error||'Memory rejected'};}
+  const upload=token=>requestJSON(PROJECT_URL+'/functions/v1/memori-ingest',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+token,'Content-Type':blob.type,'x-memori-event':row.event,'x-memori-client':row.id,'x-memori-kind':row.kind},body:blob},60000);
+  let {response,data:result}=await upload(current.access_token);
+  if(response.status===401){const updated=unwrap(await sb.auth.refreshSession()).session;if(!updated||updated.user.id!==row.user)throw Error('Session unavailable');({response,data:result}=await upload(updated.access_token));}
+  if(response.ok&&result?.status==='ready'){await remove(row.id);return {status:'saved',kind:row.kind,id:result.id};}
+  // Only discard a definitively rejected request from our API. An empty proxy error,
+  // interrupted body, or transient membership lookup must not silently lose a queued memory.
+  if([400,409,413].includes(response.status)&&typeof result?.error==='string'){
+    await remove(row.id);return {status:'rejected',kind:row.kind,error:result.error};
+  }
+  if(response.status===403&&['Join event first','Origin denied'].includes(result?.error)){
+    // Keep the outbox for network/authorization recovery; caller restores the original identity.
+    return queued();
+  }
   return queued();
  }catch(e){report('upload',e);return queued();}
 }
@@ -187,9 +196,9 @@ async function removePhoto(id){
  let last=null;
  for(let i=0;i<3;i++){
   try{
-   const response=await fetch(PROJECT_URL+'/functions/v1/memori-photo',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'x-memori-event':event.id,'x-memori-photo':id},signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(20000):undefined});
+   const {response,data:result}=await requestJSON(PROJECT_URL+'/functions/v1/memori-photo',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+current.access_token,'x-memori-event':event.id,'x-memori-photo':id}},20000);
    if(response.status===401&&i===0){current=unwrap(await sb.auth.refreshSession()).session;if(!current||current.user.id!==session.user.id)throw Error('Session unavailable');continue;}
-   const result=await response.json();
+   if(!result)throw Error('Removal interrupted');
    if(result.status==='removed'){last=result;if(result.cleanup==='complete'){setCleanup(id,false);return result;}setCleanup(id,true);}
    if(response.status<500&&result.status!=='removed'){setCleanup(id,false);throw Object.assign(Error('Photo cannot be removed'),{permanent:true});}
   }catch(e){if(e.permanent)throw e;report('photo-removal',e);}

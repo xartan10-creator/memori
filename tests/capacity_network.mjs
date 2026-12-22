@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {capacityEstimate, MEDIA_BUDGET, VIDEO_MAX} from '../manage/capacity.js';
+import {requestJSON} from '../manage/network.js';
+const defaults={photo_limit:6,note_limit:2,tape_limit:1,tape_max_seconds:60};
+const small=capacityEstimate(defaults,100,30_000_000);
+assert.equal(small.perGuest,4_320_044);
+assert.equal(small.total,522_004_400);
+assert.equal(small.maxGuests,164);
+assert.equal(small.filmTraffic,3_000_000_000);
+assert.equal(small.playAndDownload,6_000_000_000);
+assert.equal(small.exceedsStorage,false);
+assert.equal(small.exceedsTransfer,true);
+const large=capacityEstimate(defaults,500);
+assert.equal(large.total,2_250_022_000);
+assert.equal(large.exceedsStorage,true);
+assert.equal(large.exceedsTransfer,true);
+const unlimited=capacityEstimate({...defaults,photo_limit:null},100);
+assert.equal(unlimited.total,null);assert.equal(unlimited.exceedsStorage,true);
+const noMedia=capacityEstimate({...defaults,photo_limit:0,tape_limit:0},500);
+assert.equal(noMedia.total,VIDEO_MAX*2);assert.equal(noMedia.maxGuests,Infinity);
+assert.equal(capacityEstimate(defaults,NaN),null);assert.equal(capacityEstimate(defaults,1.5),null);
+assert.ok(MEDIA_BUDGET>small.total);
+const prev=globalThis.fetch;
+try{
+ globalThis.fetch=async()=>({ok:true,status:200,json:async()=>({status:'ready'})});
+ assert.deepEqual((await requestJSON('https://example.test')).data,{status:'ready'});
+ globalThis.fetch=async()=>({ok:false,status:502,json:async()=>{throw Error('HTML proxy error')}});
+ assert.equal((await requestJSON('https://example.test')).data,null);
+ globalThis.fetch=async(_url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('timeout')),{once:true}));
+ await assert.rejects(requestJSON('https://example.test',{},15),/timeout/);
+ globalThis.fetch=async(_url,{signal})=>({status:200,json:()=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('body timeout')),{once:true}))});
+ await assert.rejects(requestJSON('https://example.test',{},15),/body timeout/);
+}finally{globalThis.fetch=prev}
+console.log('Capacity projections and bounded network requests passed.');
