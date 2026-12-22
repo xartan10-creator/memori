@@ -349,6 +349,7 @@ function cineSprite(o,detail,fixed=false){
   if(CINE.sprites.has(key)){const entry=CINE.sprites.get(key);CINE.sprites.delete(key);CINE.sprites.set(key,entry);return entry;}
   const border=.075,scale=level/Math.max(o.w,o.h),w=Math.max(4,Math.round(o.w*scale)),h=Math.max(4,Math.round(o.h*scale)),pad=Math.max(4,Math.round(Math.max(w,h)*border));
   const c=magicCanvas(w+pad*2,h+pad*2),g=c.getContext('2d'),m=o.m;
+  g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
   if(m.type==='photo'){
     const im=m.albumImage,b=Math.max(2,w*.021),bottom=Math.max(7,w*.053);
     g.shadowColor='#080400c9';g.shadowBlur=pad*.64;g.shadowOffsetX=pad*.13;g.shadowOffsetY=pad*.24;
@@ -362,7 +363,7 @@ function cineSprite(o,detail,fixed=false){
     cineRealLetter(g,m,pad,pad,w,h,o.ordinal);
   }else cineTapePhoto(g,m,pad,pad,w,h,0);
   const pixels=c.width*c.height;const entry={canvas:c,pixels,innerW:w,innerH:h};CINE.sprites.set(key,entry);CINE.pixels+=pixels;
-  while(CINE.pixels>(CINE.atlas?2.8e6:7e6)&&CINE.sprites.size>1){const k=CINE.sprites.keys().next().value;const old=CINE.sprites.get(k);CINE.pixels-=old.pixels;old.canvas.width=1;old.canvas.height=1;CINE.sprites.delete(k);}
+  while(CINE.pixels>(CINE.atlas?12e6:7e6)&&CINE.sprites.size>1){const k=CINE.sprites.keys().next().value;const old=CINE.sprites.get(k);CINE.pixels-=old.pixels;old.canvas.width=1;old.canvas.height=1;CINE.sprites.delete(k);}
   return entry;
 }
 function cineDrawCard(g,o,p,t,opacity=1,active=false){
@@ -468,26 +469,29 @@ function cineBuildAtlas(l){
 function cinePhotoAt(l,index){
   const q=l.byIndex.get(index);return q?.members.length===1&&q.members[0].m.type==='photo'?q.members[0]:null;
 }
-function cineFocusLevel(l){return l.wide?640:480;}
+function cineFocusLevel(l,w=$('albumCanvas').width,h=$('albumCanvas').height){
+  return Math.round(Math.max(720,Math.min(1440,Math.min(w,h)*1.28)));
+}
 function cineWarmFocus(l,index,immediate=false){
-  const key=l.key+':'+index;if(CINE.focusWarm===key)return;
+  const level=cineFocusLevel(l),key=l.key+':'+level+':'+index;if(CINE.focusWarm===key)return;
   CINE.focusWarm=key;
   const warm=()=>{
     if(CINE.layout!==l||A.epoch!==l.epoch||CINE.focusWarm!==key)return;
+    const previous=cinePhotoAt(l,index-1);if(previous)cineSprite(previous,level,true);
     const upcoming=l.groups.filter(q=>q.i>=index&&cinePhotoAt(l,q.i)).slice(0,3);
-    for(const q of upcoming)cineSprite(q.members[0],cineFocusLevel(l),true);
-    if(CINE.mosaic?.ok){const anchor=cineRevealAnchor(l,CINE.mosaic);if(anchor)cineSprite(anchor.o,cineFocusLevel(l),true);}
+    for(const q of upcoming)cineSprite(q.members[0],level,true);
+    if(!upcoming.length&&CINE.mosaic?.ok){const anchor=cineRevealAnchor(l,CINE.mosaic);if(anchor)cineSprite(anchor.o,level,true);}
   };
   if(immediate)warm();else if(window.requestIdleCallback)requestIdleCallback(warm,{timeout:700});else setTimeout(warm,80);
 }
 function cineLift(g,l,o,cam,w,h,amount){
   if(!o||amount<.002)return;
-  const p=cineProject(o,cam,w,h),spr=cineSprite(o,cineFocusLevel(l),true);
+  const p=cineProject(o,cam,w,h),spr=cineSprite(o,cineFocusLevel(l,w,h),true);
   // Seconds of sustained, readable focus. A tiny lift makes the entire
   // original print visible above the neighbouring memories, then settles
   // back in the exact same position. No flying panels or abrupt cuts.
   const scale=1+.028*amount,sw=p.w*spr.canvas.width/spr.innerW*scale,sh=p.h*spr.canvas.height/spr.innerH*scale;
-  g.save();g.globalAlpha*=amount;g.translate(p.x,p.y-3*amount);g.rotate(reducedAlbum()?0:p.rotation);
+  g.save();g.imageSmoothingEnabled=true;g.imageSmoothingQuality='medium';g.globalAlpha*=amount;g.translate(p.x,p.y-3*amount);g.rotate(reducedAlbum()?0:p.rotation);
   g.drawImage(spr.canvas,-sw/2,-sh/2,sw,sh);g.restore();
 }
 // Unfocus before the camera begins travelling, then rack focus in only
@@ -844,8 +848,45 @@ async function cineStartVoice(scene,offset){
     }
   }catch(e){if(token===A.voiceToken){if(A.export?.production){abortExport(true);return;}albumNotice(albumWords()[35]);musicLevel(false);scene.duration=Math.min(scene.duration,6);}}
 }
+// The export clock is phase-locked to a 30fps grid, rather than measuring
+// 30ms since the last paint (which drifted on 60/120Hz displays).
+function cineCaptureSlot(clock,now){
+  if(clock.start===null)clock.start=now;
+  const slot=Math.max(0,Math.floor((now-clock.start+1.5)*clock.fps/1000));
+  if(slot<=clock.slot)return null;
+  const advance=slot-clock.slot;
+  if(clock.slot>=0){clock.missed+=Math.max(0,advance-1);clock.maxGap=Math.max(clock.maxGap,now-clock.last);}
+  clock.slot=slot;clock.last=now;clock.drawn++;
+  return slot;
+}
+function cineRecordTick(now){
+  const job=A.export,clock=job.clock,slot=cineCaptureSlot(clock,now);
+  if(slot===null){A.raf=requestAnimationFrame(cineTick);return;}
+  // Keep audio on the wall clock; sample motion at evenly spaced film times.
+  A.elapsed+=(slot-clock.previousSlot)/clock.fps;clock.previousSlot=slot;
+  while(A.elapsed>=A.scenes[A.index].duration){
+    const d=A.scenes[A.index].duration;
+    if(A.index>=A.scenes.length-1){
+      A.elapsed=d;drawAlbum();job.captureFrame?.();finishAlbumExport();return;
+    }
+    A.elapsed-=d;A.index++;CINE.lastControls=-Infinity;albumAccessible();startAlbumVoice(A.scenes[A.index],A.elapsed);
+  }
+  drawAlbum();job.captureFrame?.();
+  if(now-CINE.lastControls>=125){
+    CINE.lastControls=now;updateAlbumControls();
+    $('exportStatus').textContent='Recording '+job.w+' × '+job.h+' · 30 FPS · '+Math.round(parseFloat($('albumProgressFill').style.width)||0)+'%';
+  }
+  A.raf=requestAnimationFrame(cineTick);
+}
+function cinePrepareRecording(w,h){
+  const l=cineLayout(w,h);cineBuildAtlas(l);
+  const finale=A.scenes.find(s=>s.kind==='mosaic');
+  if(finale){if(finale.style==='collage')cineCollage(finale);else if(A.cover)cineMosaic(finale.items,A.cover);}
+  CINE.focusWarm='';cineWarmFocus(l,0,true);
+}
 function cineTick(now){
   if(!A.playing)return;
+  if(A.export?.production&&A.export.clock){try{cineRecordTick(now);}catch{abortExport(true);$('exportStatus').textContent='The renderer was interrupted. Retry generation in an active desktop tab.';}return;}
   // Wall time and Web Audio run at the same rate; a slow render skips frames rather than delaying the score.
   if(!A.last)A.last=now;
   const delta=Math.max(0,(now-A.last)/1000);A.last=now;A.elapsed+=delta;
@@ -856,7 +897,7 @@ function cineTick(now){
   }
   // 120Hz devices need not paint this film 120 times per second. Update
   // controls at 8Hz (rather than doing DOM/layout work on every frame).
-  if(!CINE.lastDraw||now-CINE.lastDraw>=(A.export?.production?30:15)||(A.export&&!A.export.production)){
+  if(!CINE.lastDraw||now-CINE.lastDraw>=15||(A.export&&!A.export.production)){
     const gap=CINE.lastDraw?now-CINE.lastDraw:16.7;CINE.lastDraw=now;
     const start=performance.now();drawAlbum();const cost=performance.now()-start;
     if(now-CINE.lastControls>=125){CINE.lastControls=now;updateAlbumControls();if(A.export)$('exportStatus').textContent=albumWords()[31]+' '+Math.round(parseFloat($('albumProgressFill').style.width)||0)+'%';}
@@ -934,11 +975,10 @@ async function cinePrepareSample(memories,preview,sample){
     while(next<sources.length&&A.epoch===epoch){
       const e=sources[next++];try{
         let im=await loadAlbumImage(e.src);if(A.epoch!==epoch)return;
-        if(im&&(CINE.live||plan.photos.length>64)){
-          const iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height,k=Math.min(1,(e.hero?(plan.photos.length<=64?1100:720):128)/Math.max(iw,ih));
-          if(k<1){const c=magicCanvas(Math.max(1,Math.round(iw*k)),Math.max(1,Math.round(ih*k)));c.getContext('2d').drawImage(im,0,0,c.width,c.height);im=c;}
-        }
-        const image=cinemaAlbumImage(im);if(!image)throw Error('Image unavailable');for(const m of e.items)m.albumImage=image;
+        // Grade once at useful source resolution. No intermediate low-res hero
+        // canvas, and no animation-time filtering or grain.
+        const edge=e.hero?(A.production?1440:plan.photos.length<=64?1440:1100):128;
+        const image=cinemaAlbumImage(im,edge);if(!image)throw Error('Image unavailable');for(const m of e.items)m.albumImage=image;
         A.assets.delete(e.src);
       }catch(e){failures++;}finally{done++;progress();}
     }

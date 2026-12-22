@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="memori-version" content="1.2.4"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" id="themeColor" content="#131416"><title>Memori by Xhaferi Design</title><link rel="stylesheet" href="manage/type.css?v=1.1.1"><style>@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Marck+Script&display=swap');
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="memori-version" content="1.3.0"><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" id="themeColor" content="#131416"><title>Memori by Xhaferi Design</title><link rel="stylesheet" href="manage/type.css?v=1.1.1"><style>@import url('https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&family=Marck+Script&display=swap');
 *{box-sizing:border-box}body{margin:0;background:#eee8de;color:#302a25;font:16px Manrope,system-ui}main{max-width:680px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center}h1,h2{font-family:Georgia,serif;font-weight:400}h1{font-size:52px;margin:0}small{letter-spacing:2px}button,input,textarea,select{font:inherit;border:1px solid #b9aa96;border-radius:10px;padding:13px}button{background:#302a25;color:white;cursor:pointer}button:disabled{opacity:.45}input,textarea{width:100%;background:#fffaf3}section{background:#faf6ee;border:1px solid #d5c8b6;border-radius:18px;padding:24px;margin:20px 0}nav{display:flex;gap:8px;flex-wrap:wrap}nav button{flex:1} .cover{text-align:center;padding:55px 20px;background:#e0d3be;box-shadow:inset 0 0 0 8px #e9dfcf} .camera{background:#191b1e;color:white;text-align:center}video{width:100%;max-height:350px;background:#333;border-radius:8px} .shot{border-radius:50%;width:66px;height:66px;background:white;border:5px solid #999;color:#222;font-size:24px} .paper{background:#fffaf0;padding:18px;box-shadow:2px 3px 8px #0002;margin:12px 0} .paper img{width:100%;max-height:320px;object-fit:contain}audio{width:100%} .muted{color:#756957;font-size:14px} .tape{background:#373a39;color:white;border-radius:12px;padding:18px} .tape b{letter-spacing:3px} .hidden{display:none} @media print{header,nav,.muted,button,#welcome,#capture,#admin{display:none!important}body{background:white}section{border:0}.paper{break-inside:avoid}#album{display:block!important}}
 
 body.inCapture{background:#131416;color:#fff}
@@ -778,7 +778,7 @@ function fitCameraFrame(){
 }
 function cameraConstraints(){
  const portrait=innerHeight>=innerWidth;
- return {video:{facingMode:{ideal:facing},width:{ideal:portrait?960:1280},height:{ideal:portrait?1280:960},frameRate:{ideal:24,max:30}},audio:false};
+ return {video:{facingMode:{ideal:facing},width:{ideal:portrait?1080:1920},height:{ideal:portrait?1920:1080},frameRate:{ideal:24,max:30}},audio:false};
 }
 // Center-crop exactly like object-fit:cover. Keep captures unmirrored, matching
 // the existing saved-selfie orientation, and do not crop gallery imports.
@@ -916,7 +916,31 @@ const clampA=(x,l,h)=>Math.max(l,Math.min(h,x));
 function albumNotice(msg){$('albumNotice').textContent=msg;$('albumNotice').classList.remove('hidden');clearTimeout(A.noticeTimer);A.noticeTimer=setTimeout(()=>$('albumNotice').classList.add('hidden'),4500)}
 function albumText(){const w=albumWords();const map={albumBegin:11,albumBack:12,albumInfo:15,exportTitle:25,exportHelp:26,exportPortrait:27,exportLandscape:28,exportCancel:29};Object.entries(map).forEach(([id,i])=>$(id).textContent=w[i]);$('albumPreviewFlag').textContent=A.sample?w[14]:A.preview?w[13]:'';for(const [id,i] of Object.entries({albumPrev:18,albumNext:19,albumFull:22,albumExport:23,albumExit:24,albumVolume:20})){ $(id).setAttribute('aria-label',w[i]);$(id).title=w[i]}$('albumVolume').setAttribute('aria-label','Music volume');$('albumCanvas').setAttribute('aria-label',w[5]);updateAlbumControls()}
 function loadAlbumImage(src){if(!src)return Promise.resolve(null);if(A.assets.has(src))return A.assets.get(src);const p=new Promise(resolve=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=()=>resolve(null);im.src=src});A.assets.set(src,p);return p}
-function cinemaAlbumImage(im){if(!im)return null;try{const c=document.createElement('canvas'),w=im.naturalWidth||im.width,h=im.naturalHeight||im.height,k=Math.min(1,1440/Math.max(w,h));c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));const g=c.getContext('2d');const grade='brightness(1.055) contrast(1.17) saturate(.83) sepia(.19) hue-rotate(-7deg)';if('filter' in g){g.filter=grade;g.drawImage(im,0,0,c.width,c.height);}else{g.drawImage(im,0,0,c.width,c.height);const data=g.getImageData(0,0,c.width,c.height),d=data.data;for(let i=0;i<d.length;i+=4){let r=d[i],b=d[i+2],green=d[i+1],lum=.213*r+.715*green+.072*b;r=(r*.83+lum*.17)*1.055;green=(green*.83+lum*.17)*1.055;b=(b*.83+lum*.17)*1.055;d[i]=(r-128)*1.17+135;d[i+1]=(green-128)*1.17+128;d[i+2]=(b-128)*1.17+116;}g.putImageData(data,0,0);}if(filmGrain){g.filter='none';g.globalAlpha=.095;g.globalCompositeOperation='soft-light';g.fillStyle=g.createPattern(filmGrain,'repeat');g.fillRect(0,0,c.width,c.height);}return c;}catch{return im;}}
+// A deterministic, restrained film grade. One preprocessing pass on every
+// album photo; no browser-dependent Canvas filter support and no silent fallback.
+function cinemaGradePixels(d){
+ const clamp=v=>Math.max(0,Math.min(255,v));
+ for(let i=0;i<d.length;i+=4){
+  const r=d[i],g=d[i+1],b=d[i+2],y=.2126*r+.7152*g+.0722*b,x=y/255;
+  const curve=4+247*(.55*x+.45*x*x*(3-2*x));
+  const skin=r>g&&g>b&&r-b>12&&r-b<100&&y>45&&y<235;
+  const sat=skin?.96:.84,shadow=(1-x)*(1-x),warm=x*(2-x)*(1-.65*x*x*x*x);
+  d[i]=clamp(curve+(r-y)*sat+7*warm-3*shadow);
+  d[i+1]=clamp(curve+(g-y)*sat+2.8*shadow);
+  d[i+2]=clamp(curve+(b-y)*sat+5.5*shadow-8*warm);
+ }
+ return d;
+}
+function cinemaAlbumImage(im,maxEdge=1440){
+ if(!im)return null;
+ const c=document.createElement('canvas');
+ try{
+  const w=im.naturalWidth||im.width,h=im.naturalHeight||im.height;if(!w||!h)throw Error('Empty image');
+  const k=Math.min(1,maxEdge/Math.max(w,h));c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
+  const g=c.getContext('2d',{willReadFrequently:true});g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(im,0,0,c.width,c.height);
+  const pixels=g.getImageData(0,0,c.width,c.height);cinemaGradePixels(pixels.data);g.putImageData(pixels,0,0);return c;
+ }catch{c.width=c.height=1;return null;}
+}
 function prepareAlbum(memories,preview,sample){stopAlbum();A.epoch++;const epoch=A.epoch;A.assets=new Map();A.preview=preview;A.sample=sample;A.name=eventName;A.date=$('dateInput').value?new Date($('dateInput').value+'T12:00:00').toLocaleDateString($('lang').value,{day:'numeric',month:'long',year:'numeric'}):'';A.coverColor=$('albumCoverColor').value;A.scenes=makeAlbumScenes(memories);if(!sample&&(albumCoverURL||backgroundPhoto||A.coverColor!=='#302a25'))A.scenes.splice(1,0,{kind:'cover',duration:5});A.index=0;A.elapsed=0;A.started=false;A.playing=false;A.cover=null;show('album');$('albumEntry').classList.remove('hidden');$('albumControls').classList.add('hidden');$('albumExportPanel').classList.add('hidden');$('albumBegin').disabled=true;albumText();$('albumInfo').textContent=albumWords()[30];resizeAlbum();const coverSrc=albumCoverURL||backgroundPhoto||memories.find(x=>x.type==='photo')?.data;const jobs=memories.filter(x=>x.type==='photo').map(async m=>{m.albumImage=cinemaAlbumImage(await loadAlbumImage(m.data))});jobs.push(loadAlbumImage(coverSrc).then(im=>{if(epoch===A.epoch)A.cover=im}));if(document.fonts?.ready)jobs.push(document.fonts.ready.catch(()=>{}));Promise.allSettled(jobs).then(()=>{if(epoch!==A.epoch)return;$('albumBegin').disabled=false;$('albumInfo').textContent=albumWords()[15];drawAlbum()});drawAlbum()}
 let albumCoverURL='';$('albumCoverPhoto').onchange=()=>{if(albumCoverURL)URL.revokeObjectURL(albumCoverURL);const f=$('albumCoverPhoto').files[0];albumCoverURL=f?URL.createObjectURL(f):''};
 function resizeAlbum(){if(!document.body.classList.contains('inAlbum')||A.export)return;const c=$('albumCanvas'),stage=$('albumStage'),w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight),scale=Math.min(2,window.devicePixelRatio||1,1920/Math.max(w,h));c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));drawAlbum()}
@@ -962,27 +986,28 @@ async function testProductionEncoder(w,h,fps,videoBits,audioBits,job){
  const check=window.MemoriMP4;if(!check)throw Error('Video compatibility checker unavailable. Reload the dashboard.');
  const candidates=exportMimes(true);let failure='No compatible MP4 encoder was found.';
  const chosen=[...new Set([...candidates.filter(x=>x!=='video/mp4').slice(0,3),...candidates.filter(x=>x==='video/mp4')])];
- for(const mime of chosen){
+ for(const [mime,manual] of chosen.flatMap(m=>[[m,true],[m,false]])){
   if(job.cancelled||A.export!==job||document.hidden)throw Error('Video preparation interrupted.');
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const ctx=canvas.getContext('2d');
   let stream,osc,gain,rec,timer,tick,deadline;
   try{
    const dest=A.ctx.createMediaStreamDestination();osc=A.ctx.createOscillator();gain=A.ctx.createGain();gain.gain.value=.03;osc.connect(gain).connect(dest);osc.start();
    let frame=0;const draw=()=>{const i=frame++;ctx.fillStyle='#252525';ctx.fillRect(0,0,w,h);ctx.fillStyle='#dec4a0';ctx.fillRect((i*13)%w,Math.floor(h*.3),Math.floor(w*.4),Math.floor(h*.4));};draw();
-   stream=canvas.captureStream(fps);for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
+   const capture=cinemaCaptureStream(canvas,fps,manual);stream=capture.stream;for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
    const chunks=[];rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:videoBits,audioBitsPerSecond:audioBits});
    const blob=await new Promise((resolve,reject)=>{
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     rec.onerror=()=>reject(Error('Encoder could not start.'));
     rec.onstop=()=>resolve(new Blob(chunks,{type:rec.mimeType||mime}));
     deadline=setTimeout(()=>reject(Error('Encoder check timed out.')),6500);
-    rec.start(250);tick=setInterval(draw,1000/fps);
+    rec.start(250);capture.frame();tick=setInterval(()=>{draw();capture.frame();},1000/fps);
     timer=setTimeout(()=>{if(rec.state!=='inactive')rec.stop();},2100);
    });
    if(job.cancelled||A.export!==job||document.hidden)throw Error('Video preparation interrupted.');
-   check.normalizeMP4(new Uint8Array(await blob.arrayBuffer()),A.production.aspect,1);
-   return mime;
-  }catch(e){failure=check.explainVideoError(e).message;}
+   const probe=check.normalizeMP4(new Uint8Array(await blob.arrayBuffer()),A.production.aspect,1).meta;
+   if(probe.frames/probe.seconds<25)throw Object.assign(Error('The desktop could not sustain the 30 FPS encoder. Retry at a lower resolution.'),{qualityRejected:true});
+   A.production.captureManual=capture.manual;return mime;
+  }catch(e){failure=e?.qualityRejected?e.message:check.explainVideoError(e).message;}
   finally{clearTimeout(timer);clearTimeout(deadline);clearInterval(tick);if(rec&&rec.state!=='inactive')try{rec.stop()}catch{};if(osc)try{osc.stop();osc.disconnect();gain?.disconnect()}catch{};stream?.getTracks().forEach(t=>t.stop());canvas.width=canvas.height=1;}
  }
  throw Error(failure+' Try a different up-to-date desktop browser (Chrome or Edge). No full video was generated.');
@@ -996,10 +1021,10 @@ async function localVideoCheck(blob,expected){
 function keepUnverifiedRecording(blob,error){
  // Keep a manager-only local recovery copy, never publish an unverified file.
  if(A.downloadUrl)URL.revokeObjectURL(A.downloadUrl);A.downloadUrl=URL.createObjectURL(blob);
- const link=$('exportLink');link.href=A.downloadUrl;link.download=A.production.recoveryName||'Memori-unverified-'+A.production.aspect+'.mp4';link.textContent='Save local recovery copy';link.classList.remove('hidden');
+ const link=$('exportLink');link.href=A.downloadUrl;link.download=error?.qualityRejected?'Memori-quality-review-'+A.production.aspect+'.mp4':A.production.recoveryName||'Memori-unverified-'+A.production.aspect+'.mp4';link.textContent=error?.qualityRejected?'Save private review copy':'Save local recovery copy';link.classList.remove('hidden');
  const check=window.MemoriMP4;const code=error?.result?.code||error?.code||error?.message||'';
  const message=check?.videoErrorMessages?.[code]||error?.message||'The video could not be verified.';
- $('exportStatus').textContent=message+(check?.videoErrorMessages?.[code]?' ['+code+']':'')+' Your completed recording is available as a private recovery copy. It is not published.';
+ $('exportStatus').textContent=message+(check?.videoErrorMessages?.[code]?' ['+code+']':'')+(error?.qualityRejected?' Save a private review copy or retry generation. It is not published.':' Your completed recording is available as a private recovery copy. It is not published.');
 }
 async function uploadProduction(){
  const p=A.production;if(!p?.blob||p.uploading)return;p.uploading=true;const retry=$('exportUploadRetry'),status=$('exportStatus');retry.classList.add('hidden');$('exportCancel').disabled=true;
@@ -1032,6 +1057,7 @@ async function finishProductionRecording(blob,expected){
   if(blob.size>45000000||!blob.size)throw Error('media_size');
   const checked=window.MemoriMP4.normalizeMP4(new Uint8Array(await blob.arrayBuffer()),p.aspect);
   if(Math.abs(checked.meta.seconds-expected)>Math.max(3,expected*.035))throw Error('duration_mismatch');
+  if(p.captureReport){try{cinemaCheckQuality(checked.meta,p.captureReport);}catch(e){cinemaLowerResolution(p);throw e;}}
   const verifiedBlob=new Blob([checked.repairs?checked.bytes:blob],{type:'video/mp4'});
   await localVideoCheck(verifiedBlob,expected);
   if(A.downloadUrl){URL.revokeObjectURL(A.downloadUrl);A.downloadUrl='';$('exportLink').classList.add('hidden');}
@@ -1048,7 +1074,7 @@ async function recoverProductionRecording(file){
   $('albumInfo').textContent='Select a Memori recovery copy for this exact event and format.';return;
  }
  if(!file.size||file.size>45000000){$('albumInfo').textContent='The recovery copy is empty or exceeds 45 MB.';return;}
- p.checking=true;$('exportCancel').disabled=true;$('renderRetry')?.setAttribute('disabled','');$('exportStatus').textContent='Checking your saved recovery copy…';
+ p.captureReport=null;p.checking=true;$('exportCancel').disabled=true;$('renderRetry')?.setAttribute('disabled','');$('exportStatus').textContent='Checking your saved recovery copy…';
  try{
   if(!ensureAlbumAudio()||!A.dest)throw Error('Audio is unavailable. Use an active desktop browser.');
   const expected=await prepareRecordingAudio(true);
@@ -1057,6 +1083,29 @@ async function recoverProductionRecording(file){
  }catch(e){keepUnverifiedRecording(file,e);}
  finally{p.checking=false;$('renderRetry')?.removeAttribute('disabled');$('exportCancel').disabled=false;}
 }
+function cinemaExportPlan(seconds,aspect,quality=1,maxLong=1920){
+ const fps=30,audioBits=96000,target=39500000;
+ const videoBits=Math.max(300000,Math.min(4500000,Math.floor(target*8*quality/Math.max(1,seconds))-audioBits));
+ const ideal=videoBits>=1350000?1920:videoBits>=580000?1280:960;
+ const long=Math.min(ideal,maxLong),short=long===1920?1080:long===1280?720:540;
+ return {w:aspect==='portrait'?short:long,h:aspect==='portrait'?long:short,fps,videoBits,audioBits,long};
+}
+function cinemaCaptureStream(canvas,fps,manual=true){
+ let stream;
+ if(manual)try{
+  stream=canvas.captureStream(0);const track=stream.getVideoTracks()[0];
+  if(track&&typeof track.requestFrame==='function')return {stream,manual:true,frame:()=>track.requestFrame()};
+ }catch{}
+ stream?.getTracks().forEach(t=>t.stop());
+ stream=canvas.captureStream(fps);return {stream,manual:false,frame:()=>{}};
+}
+function cinemaCheckQuality(meta,report){
+ if(!report)return;
+ const actual=meta.frames/meta.seconds,missed=report.missed/Math.max(1,report.drawn+report.missed);
+ if(meta.width!==report.w||meta.height!==report.h)throw Object.assign(Error('The recorded resolution did not match the selected format. Retry generation.'),{qualityRejected:true});
+ if(!Number.isFinite(actual)||actual<27||missed>.085||report.maxGap>250)throw Object.assign(Error('The video did not meet the smoothness check. Retry generation with fewer background programs or a faster desktop.'),{qualityRejected:true});
+}
+function cinemaLowerResolution(p){const long=p.renderPlan?.long||1920;p.maxLong=long>1280?1280:960;}
 async function exportAlbum(w,h,production=false){
  if(A.export||A.production?.uploading||A.production?.checking)return;const c=$('albumCanvas');let mime=exportMime(production);
  if(!mime||!c.captureStream||!ensureAlbumAudio()||!A.dest){$('exportStatus').textContent=production?'Use a recent desktop Chrome, Edge or Safari that supports H.264/AAC MP4 recording.':albumWords()[33];return;}
@@ -1068,18 +1117,27 @@ async function exportAlbum(w,h,production=false){
   if(!A.export||A.export.epoch!==epoch||A.epoch!==epoch)return;
   let videoBits=4500000,audioBits=128000,fps=30;
   if(production){
-   A.production.expected=expected;audioBits=96000;videoBits=Math.max(300000,Math.min(4500000,Math.floor(38000000*8*(A.production.quality||1)/expected)-audioBits));fps=24;
-   const long=videoBits>=2300000?1920:videoBits>=540000?1280:960;const short=long===1920?1080:long===1280?720:540;
-   w=A.production.aspect==='portrait'?short:long;h=A.production.aspect==='portrait'?long:short;
-   $('exportStatus').textContent='Checking MP4 encoder (a few seconds)…';
-   mime=await testProductionEncoder(w,h,fps,videoBits,audioBits,A.export);
+   const p=A.production;
+   p.expected=expected;p.captureReport=null;
+   const plan=cinemaExportPlan(expected,p.aspect,p.quality||1,p.maxLong||1920);p.renderPlan=plan;
+   ({w,h,fps,videoBits,audioBits}=plan);
+   $('exportStatus').textContent='Checking '+w+' × '+h+' · 30 FPS encoder…';
+   try{mime=await testProductionEncoder(w,h,fps,videoBits,audioBits,A.export);}catch(e){cinemaLowerResolution(p);throw e;}
    if(!A.export||A.export.epoch!==epoch||A.epoch!==epoch)return;
    A.volume=.45;A.music.gain.value=.45*.22;A.monitor.gain.value=0;
    $('exportStatus').textContent='Recording your film…';
   }
-  c.width=w;c.height=h;A.index=0;A.elapsed=0;A.last=0;A.started=true;drawAlbum();
-  stream=c.captureStream(fps);for(const track of A.dest.stream.getAudioTracks())stream.addTrack(track.clone());
-  rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:videoBits,audioBitsPerSecond:audioBits});A.export.stream=stream;A.export.rec=rec;const job=A.export;
+  c.width=w;c.height=h;A.index=0;A.elapsed=0;A.last=0;A.started=true;
+  const job=A.export;
+  if(production){
+   $('exportStatus').textContent='Preparing full-resolution photographs and transitions…';
+   cinePrepareRecording(w,h);
+   job.w=w;job.h=h;job.clock={fps,start:null,slot:-1,previousSlot:0,last:0,drawn:0,missed:0,maxGap:0};
+  }
+  drawAlbum();
+  if(production){const capture=cinemaCaptureStream(c,fps,A.production.captureManual!==false);stream=capture.stream;job.captureFrame=capture.frame;}else stream=c.captureStream(fps);
+  for(const track of A.dest.stream.getAudioTracks())stream.addTrack(track.clone());
+  rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:videoBits,audioBitsPerSecond:audioBits});A.export.stream=stream;A.export.rec=rec;
   rec.ondataavailable=e=>{if(e.data.size&&!job.cancelled){job.chunks.push(e.data);job.bytes+=e.data.size;if(production&&job.bytes>45000000){A.production.quality=Math.max(.55,(A.production.quality||1)*.72);abortExport(true);$('exportStatus').textContent='The video exceeded the free storage limit. Retry at a lower bitrate.';}}};
   rec.onerror=()=>{if(A.export===job)abortExport(true)};
   rec.onstop=async()=>{
@@ -1087,11 +1145,11 @@ async function exportAlbum(w,h,production=false){
    if(production&&!job.completed){abortExport(true);return;}
    const type=rec.mimeType||mime,blob=new Blob(job.chunks,{type});if(!blob.size){abortExport(true);return}
    if(production){
-    restoreExport(job);await finishProductionRecording(blob,expected);return;
+    A.production.captureReport={...job.clock,w:job.w,h:job.h};restoreExport(job);await finishProductionRecording(blob,expected);return;
    }
    if(A.downloadUrl)URL.revokeObjectURL(A.downloadUrl);A.downloadUrl=URL.createObjectURL(blob);const link=$('exportLink');link.href=A.downloadUrl;link.download='Memori-'+A.name.replace(/[^\p{L}\p{N}-]+/gu,'-')+(type.includes('mp4')?'.mp4':'.webm');link.textContent=albumWords()[32]+' · '+(type.includes('mp4')?'MP4':'WebM');link.classList.remove('hidden');$('exportStatus').textContent=albumWords()[32];restoreExport(job);
   };
-  rec.start(1000);A.playing=true;A.ctx.resume().catch(()=>{});A.musicTime=0;startAlbumMusic();A.raf=requestAnimationFrame(albumTick);
+  rec.start(1000);job.captureFrame?.();A.playing=true;A.ctx.resume().catch(()=>{});A.musicTime=0;startAlbumMusic();A.raf=requestAnimationFrame(albumTick);
  }catch(e){if(A.export)abortExport(true);$('exportStatus').textContent=production?(e.message||'Video generation failed. Retry.'):albumWords()[34];}
 }
 function restoreExport(job){A.playing=false;cancelAnimationFrame(A.raf);clearInterval(A.musicTimer);stopAlbumVoice();if(A.ctx)A.ctx.suspend().catch(()=>{});job.stream?.getTracks().forEach(t=>t.stop());A.export=null;if(job.production&&A.monitor)A.monitor.gain.value=A.muted?0:1;A.index=job.state.index;A.elapsed=job.state.elapsed;A.started=job.state.started;$('exportPortrait').disabled=$('exportLandscape').disabled=false;resizeAlbum();updateAlbumControls()}
@@ -1161,7 +1219,7 @@ async function initManagerCinema(){
    }
    eventName=result.event.title;$('eventTitle').textContent=eventName;$('dateInput').value=result.event.event_date;
    const lang=result.settings.appearance?.locale;if(lang&&albumLex[lang]){$('lang').value=lang;$('lang').onchange();}
-   await script('album/magic.js?v=2');await script('album/cinema.js?v=12');activateCinemaAlbum();
+   await script('album/magic.js?v=2');await script('album/cinema.js?v=130');activateCinemaAlbum();
    CINE.live=true;CINE.liveUrls=[];CINE.finale=result.cinema?.finale_style||'auto';
    CINE.liveCover=CINE.finale==='guest'?result.memories.find(m=>m.type==='photo'&&m.id===result.cinema?.finale_photo_id)?.data||null:['portrait','auto'].includes(CINE.finale)?result.cinema?.portrait_key||null:null;
    window.addEventListener('pagehide',()=>{for(const url of CINE.liveUrls)URL.revokeObjectURL(url)},{once:true});
@@ -1183,7 +1241,7 @@ async function initManagerCinema(){
     };
     const begin=$('albumBegin');begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';begin.onclick=renderNow;
     $('albumPreviewFlag').textContent='Private video preparation';
-    const showRenderReady=()=>{recoveryButton.disabled=begin.disabled;if(begin.disabled)return;begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload.';};
+    const showRenderReady=()=>{recoveryButton.disabled=begin.disabled;if(begin.disabled)return;begin.textContent='Generate & save '+(aspect==='portrait'?'phone':'projector')+' video';$('albumInfo').textContent='Use a desktop, keep this tab visible. This takes approximately '+Math.ceil(A.scenes.reduce((sum,sc)=>sum+sc.duration,0)/60)+' minutes, plus upload. Target: 30 FPS, resolution adapts to duration and desktop performance.';};
     // The atlas can enable Begin after this function returns. Refresh its help
     // only on readiness; never enable a failed or incomplete private collection.
     const readiness=new MutationObserver(showRenderReady);readiness.observe(begin,{attributes:true,attributeFilter:['disabled']});showRenderReady();
@@ -1200,7 +1258,7 @@ translateTyping();
 $('name').addEventListener('input',updateWelcome);if(liveMode){
  const changeLanguage=$('lang').onchange;$('lang').onchange=()=>{changeLanguage();if(liveState){try{localStorage.setItem('memori-lang:'+liveCode,$('lang').value)}catch{};const accent=liveState.event.appearance?.accent;if(typeof accent==='string'&&/^#[0-9a-f]{6}$/i.test(accent))$('welcome').style.setProperty('--welcome-accent',accent);}liveBanner();};
  $('eventTitle').textContent='memori.';$('name').disabled=true;window.addEventListener('online',()=>{if(livePending)retryLive();else refreshLive();});document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLive()});}
-$('lang').onchange();show('welcome');if(managerCinemaMode)initManagerCinema();else if(demoMode&&params.get('album')==='1'){const locale=params.get('lang');if(locale&&albumLex[locale]){$('lang').value=locale;$('lang').onchange();}$('dateInput').value='2026-12-31';if(params.get('magic')==='1'||params.get('cinema')==='1'){show('album');$('albumEntry').classList.remove('hidden');$('albumControls').classList.add('hidden');$('albumBegin').disabled=true;$('albumInfo').textContent=albumWords()[30];const magic=document.createElement('script');magic.src='album/magic.js?v=2';magic.onload=()=>{if(params.get('cinema')==='1'){const film=document.createElement('script');film.src='album/cinema.js?v=12';film.onload=()=>{activateCinemaAlbum();prepareAlbum(sampleMemories(),true,true)};film.onerror=()=>{activateMagicAlbum();prepareAlbum(sampleMemories(),true,true);albumNotice('Cinematic preview could not load; showing previous preview.')};document.head.append(film)}else{activateMagicAlbum();prepareAlbum(sampleMemories(),true,true)}};magic.onerror=()=>{prepareAlbum(sampleMemories(),true,true);albumNotice('Magical preview could not load; showing the original demo.')};document.head.append(magic)}else prepareAlbum(sampleMemories(),true,true);}else if(liveMode)initLive();else if(recoveringEvent){
+$('lang').onchange();show('welcome');if(managerCinemaMode)initManagerCinema();else if(demoMode&&params.get('album')==='1'){const locale=params.get('lang');if(locale&&albumLex[locale]){$('lang').value=locale;$('lang').onchange();}$('dateInput').value='2026-12-31';if(params.get('magic')==='1'||params.get('cinema')==='1'){show('album');$('albumEntry').classList.remove('hidden');$('albumControls').classList.add('hidden');$('albumBegin').disabled=true;$('albumInfo').textContent=albumWords()[30];const magic=document.createElement('script');magic.src='album/magic.js?v=2';magic.onload=()=>{if(params.get('cinema')==='1'){const film=document.createElement('script');film.src='album/cinema.js?v=130';film.onload=()=>{activateCinemaAlbum();prepareAlbum(sampleMemories(),true,true)};film.onerror=()=>{activateMagicAlbum();prepareAlbum(sampleMemories(),true,true);albumNotice('Cinematic preview could not load; showing previous preview.')};document.head.append(film)}else{activateMagicAlbum();prepareAlbum(sampleMemories(),true,true)}};magic.onerror=()=>{prepareAlbum(sampleMemories(),true,true);albumNotice('Magical preview could not load; showing the original demo.')};document.head.append(magic)}else prepareAlbum(sampleMemories(),true,true);}else if(liveMode)initLive();else if(recoveringEvent){
  $('name').disabled=true;
  gw.restoreLastEvent().then(code=>{
   if(code&&/^[0-9a-f-]{36}$/i.test(code)){const url=new URL(location.href);url.searchParams.set('event',code);location.replace(url);return;}
