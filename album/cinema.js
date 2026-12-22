@@ -10,7 +10,7 @@ const cineP=(t,a,b)=>reducedAlbum()?(t>=a?1:0):cineEase((t-a)/(b-a));
 const cineInter=(a,b,t)=>({x:cineMix(a.x,b.x,t),y:cineMix(a.y,b.y,t),z:cineMix(a.z,b.z,t)});
 const CINE_LEX={
  en:{ending:['Every moment.','Every voice.','Every memory.','Made possible by you.'],moment:'One moment, many eyes',sample:'Sample memories — not from your event'},
- sq:{ending:['Çdo çast.','Çdo zë.','Çdo kujtim.','U bë e mundur falë jush.'],moment:'Një çast, shumë sy',sample:'Kujtime shembull — jo nga eventi juaj'},
+ sq:{ending:['Çdo çast.','Çdo zë.','Çdo kujtim.','Krijuar me ndihmën tuaj.'],moment:'Një çast, shumë këndvështrime',sample:'Shembull me kujtime të sajuara'},
  mk:{ending:['Секој миг.','Секој глас.','Секој спомен.','Овозможено благодарение на вас.'],moment:'Еден миг, многу погледи',sample:'Пример спомени — не се од вашиот настан'},
  tr:{ending:['Her an.','Her ses.','Her anı.','Sizin sayenizde mümkün oldu.'],moment:'Bir an, birçok bakış',sample:'Örnek anılar — etkinliğinizden değil'}
 };

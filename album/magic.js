@@ -19,7 +19,7 @@ function magicSamples(){
 }
 const magicLex={
  en:{moment:'One moment, many eyes',end:'You lived this night once.',end2:'Now relive it through the eyes of everyone who loves you.',voice:'A voice to remember',mosaic:'Every memory, together.'},
- sq:{moment:'Një çast, shumë sy',end:'Këtë natë e jetuat një herë.',end2:'Tani rijetojeni përmes syve të të gjithëve që ju duan.',voice:'Një zë për të kujtuar',mosaic:'Të gjitha kujtimet, së bashku.'},
+ sq:{moment:'Një çast, shumë këndvështrime',end:'Këtë natë e jetuat një herë.',end2:'Tani rijetojeni përmes syve të të gjithëve që ju duan.',voice:'Një zë që mbetet',mosaic:'Të gjitha kujtimet, në një vend.'},
  mk:{moment:'Еден миг, многу погледи',end:'Оваа ноќ ја доживеавте еднаш.',end2:'Сега доживејте ја повторно низ очите на сите што ве сакаат.',voice:'Глас за паметење',mosaic:'Сите спомени, заедно.'},
  tr:{moment:'Bir an, birçok bakış',end:'Bu geceyi bir kez yaşadınız.',end2:'Şimdi sizi seven herkesin gözünden yeniden yaşayın.',voice:'Hatırlanacak bir ses',mosaic:'Her anı, bir arada.'}
 };
