@@ -12,3 +12,10 @@ button,a.button{border:0}button:not(.primary):not(.danger),a.button:not(.primary
 .verified-video{width:100%;max-height:65vh;background:#0b0b0c;object-fit:contain;border-radius:8px}
 
 .capacity{padding-top:12px}.capacity .line{flex-wrap:wrap;gap:6px}.capacity .notice{margin-top:4px}details summary{cursor:pointer;color:var(--accent);min-height:44px;display:list-item;padding:10px 0}
+
+/* Event filters and lifecycle actions remain comfortably tappable on phones. */
+.event-filters{flex-wrap:wrap}
+.event-filters button{flex:1;min-height:44px}
+.lifecycle .danger{border-color:#865d5d;color:#f0b3b3}
+.lifecycle .danger:hover,.lifecycle .danger:focus-visible{border-color:#f0b3b3}
+.lifecycle .divider{margin-top:4px}

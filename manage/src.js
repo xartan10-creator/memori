@@ -46,8 +46,10 @@ async function viewVideo(event,album){
 }
 const PAGE=100;
 async function all(make){const rows=[];for(let off=0;;off+=PAGE){const part=unwrap(await make().range(off,off+PAGE-1));rows.push(...part);if(part.length<PAGE)return rows;}}
+let eventView='active';
+const visibleEvents=()=>admin?events.filter(e=>(e.status==='archived')===(eventView==='archived')):events;
 let user=null,events=[],selected=cinemaMode?null:cinemaParams.get('event'),tab=cinemaParams.get('tab')==='reveal'?'reveal':'overview',refreshTimer=null,generation=0,busy=false,refreshBusy=false,detailData=null;
-function stop(){clearInterval(refreshTimer);refreshTimer=null;generation++;user=null;events=[];selected=null;detailData=null;account.textContent='';logout.hidden=true;}
+function stop(){clearInterval(refreshTimer);refreshTimer=null;generation++;user=null;events=[];eventView='active';selected=null;detailData=null;account.textContent='';logout.hidden=true;}
 function login(message=''){
  stop();app.innerHTML='<section class="login"><div class="stack"><span class="role">'+(admin?'Private administrator':'Event organizer')+'</span><h1>'+ (admin?'Welcome back.':'Your event, beautifully managed.') +'</h1><p class="muted">'+(admin?'Sign in to manage Memori events.':'Enter your assigned email to receive a secure sign-in link.')+'</p></div><form id="login-form" class="stack"><label>Email address<input type="email" id="login-email" autocomplete="email" required></label>'+(admin?'<label>Password<input type="password" id="login-password" autocomplete="current-password" required></label>':'')+'<button class="primary" type="submit">'+(admin?'Sign in':'Send sign-in link')+'</button></form><p id="login-message" class="notice" role="status" hidden></p>'+(!admin?'<small>Open the link in the same browser you use to request it. Only assigned, verified accounts can manage an event.</small>':'<small>Access is restricted to authorized Memori administrators.</small>')+'</section>';
  if(message)loginMsg(message,true);
@@ -65,8 +67,8 @@ async function authenticate(){
   if(!authenticated||authenticated.is_anonymous||!authenticated.email_confirmed_at)throw Error('A verified email account is required.');
   if(admin){const row=unwrap(await client.from('admins').select('user_id').eq('user_id',authenticated.id).maybeSingle());if(!row)throw Error('This account is not a Memori administrator.');}
   user=authenticated;account.textContent=user.email;logout.hidden=false;
-  app.innerHTML='<div class="wrap stack"><div class="row between"><div><span class="role">'+(admin?'Memori administration':'Organizer dashboard')+'</span><h1>'+(admin?'Events':'Your events')+'</h1><p class="muted" id="event-summary">Loading events…</p></div>'+(admin?'<button id="create" class="primary">+ New event</button>':'')+'</div><p class="notice" id="message" role="status" hidden></p><div class="layout"><aside class="stack"><div class="row between"><h3>'+(admin?'All events':'Assigned events')+'</h3><button id="reload">Refresh</button></div><div id="events" class="events"></div></aside><section id="detail" class="detail"></section></div><p class="foot">Memori V1.3.2 · Test release</p></div>';
-  if(admin)$('create').onclick=createEvent;
+  app.innerHTML='<div class="wrap stack"><div class="row between"><div><span class="role">'+(admin?'Memori administration':'Organizer dashboard')+'</span><h1>'+(admin?'Events':'Your events')+'</h1><p class="muted" id="event-summary">Loading events…</p></div>'+(admin?'<button id="create" class="primary">+ New event</button>':'')+'</div><p class="notice" id="message" role="status" hidden></p><div class="layout"><aside class="stack"><div class="row between"><h3>'+(admin?'Events':'Assigned events')+'</h3><button id="reload">Refresh</button></div>'+(admin?'<nav class="tabs event-filters" aria-label="Event list"><button id="active-events" aria-pressed="true">Active</button><button id="archived-events" aria-pressed="false">Archived</button></nav>':'')+'<div id="events" class="events"></div></aside><section id="detail" class="detail"></section></div><p class="foot">Memori V1.3.3 · Test release</p></div>';
+  if(admin){$('create').onclick=createEvent;$('active-events').onclick=()=>switchEventView('active');$('archived-events').onclick=()=>switchEventView('archived');}
   $('reload').onclick=()=>refresh(true);
   await refresh(true);
   refreshTimer=setInterval(()=>{if(!document.hidden&&!busy)refresh(false)},15000);
@@ -89,16 +91,20 @@ async function refresh(full=false){
  try{
   if(admin){const role=unwrap(await client.from('admins').select('user_id').eq('user_id',user.id).maybeSingle());if(!role){stop();await client.auth.signOut({scope:'local'});login('Your administrator access was removed.');return;}}
   const next=await getEvents();if(token!==generation||!user)return;const old=selected;
-  events=next;if(!events.some(e=>e.id===selected)){closeMemoryViewer();selected=events[0]?.id||null;memoryPage=0;memoryFilter='all';}
+  events=next;if(!visibleEvents().some(e=>e.id===selected)){closeMemoryViewer();selected=visibleEvents()[0]?.id||null;memoryPage=0;memoryFilter='all';tab='overview';}
   $('event-summary').textContent=events.length+' '+(events.length===1?'event':'events')+' · '+events.filter(e=>e.status==='collecting').length+' collecting';
   drawList();
-  if(!selected){$('detail').innerHTML='<div class="panel empty stack"><h2>'+ (admin?'Create your first event':'No assigned events')+'</h2><p class="muted">'+(admin?'Create an event to configure its invitation, guest limits and reveal schedule.':'Ask the Memori administrator to assign your verified email to an event. Your event will appear here automatically.')+'</p></div>';detailData=null;}
+  if(!selected){$('detail').innerHTML='<div class="panel empty stack"><h2>'+ (admin?(eventView==='archived'?'No archived events':events.length?'No active events':'Create your first event'):'No assigned events')+'</h2><p class="muted">'+(admin?(eventView==='archived'?'Archived events and their memories are preserved here until you choose to delete them.':'Create an event to configure its invitation, guest limits and reveal schedule.'):'Ask the Memori administrator to assign your verified email to an event. Your event will appear here automatically.')+'</p></div>';detailData=null;}
   else await fetchDetail(full||old!==selected||!detailData,token);
  }catch(e){if(token===generation)msg('Unable to refresh: '+humanError(e),true);}
  finally{refreshBusy=false;}
 }
+function switchEventView(view){
+ if(busy||eventView===view)return;eventView=view;closeMemoryViewer();selected=null;detailData=null;tab='overview';generation++;drawList();refresh(true);
+}
 function drawList(){
- $('events').innerHTML=events.map(e=>'<button class="event '+(selected===e.id?'selected':'')+'" data-event="'+esc(e.id)+'"><strong>'+esc(e.title)+'</strong><small>'+esc(dateOnly(e.event_date))+'</small><span class="badge">'+esc(statusLabel(e.status))+'</span></button>').join('');
+ if(admin){for(const [id,view] of [['active-events','active'],['archived-events','archived']]){const b=$(id);b.classList.toggle('active',view===eventView);b.setAttribute('aria-pressed',String(view===eventView));b.textContent=(view==='active'?'Active':'Archived')+' ('+events.filter(e=>(e.status==='archived')===(view==='archived')).length+')';}}
+ $('events').innerHTML=visibleEvents().map(e=>'<button class="event '+(selected===e.id?'selected':'')+'" data-event="'+esc(e.id)+'"><strong>'+esc(e.title)+'</strong><small>'+esc(dateOnly(e.event_date))+'</small><span class="badge">'+esc(e.purge_requested_at?'Deletion pending':statusLabel(e.status))+'</span></button>').join('');
  $('events').querySelectorAll('button').forEach(b=>b.onclick=async()=>{if(busy)return;closeMemoryViewer();selected=b.dataset.event;tab='overview';detailData=null;memoryPage=0;memoryFilter='all';generation++;drawList();$('detail').innerHTML=notice('Loading event…');try{await fetchDetail(true,generation)}catch(e){msg(humanError(e),true);}});
 }
 async function fetchDetail(full,token=generation){
@@ -119,7 +125,7 @@ function statHTML(s){return [['Guests',s.guests],['Contributors',s.contributors]
 function updateLive(){
  const {event:e,stats:s}=detailData;
  if($('detail-title'))$('detail-title').textContent=e.title;
- if($('detail-status'))$('detail-status').textContent=statusLabel(e.status);
+ if($('detail-status'))$('detail-status').textContent=e.purge_requested_at?'Deletion pending':statusLabel(e.status);
  if($('stats'))$('stats').innerHTML=statHTML(s);
  if($('stored'))$('stored').textContent=bytes(Number(s.contribution_bytes)+Number(s.album_bytes));
  if($('capacity-guests'))updateCapacity();
@@ -136,7 +142,7 @@ function updateLive(){
 function drawDetail(){
  if(!detailData)return;const {event:e,stats:s}=detailData;
  const tabs=[['overview','Overview'],['invite','Invitation'],['memories','Memories'],['reveal','Reveal'],...(admin?[['settings','Settings'],['organizers','Organizers']]:[])];
- $('detail').innerHTML='<div class="stack"><div class="row between"><div><h2 id="detail-title">'+esc(e.title)+'</h2><p class="muted">'+esc(dateOnly(e.event_date))+' · '+esc(e.event_type)+'</p></div><span class="badge" id="detail-status">'+esc(statusLabel(e.status))+'</span></div><div id="stats" class="stats">'+statHTML(s)+'</div><div class="row between"><small id="last-sync" aria-live="polite"></small><small>Ready contributions only</small></div><nav class="tabs" aria-label="Event management">'+tabs.map(([k,label])=>'<button data-tab="'+k+'" class="'+(tab===k?'active':'')+'" aria-pressed="'+(tab===k)+'">'+label+'</button>').join('')+'</nav><div id="pane" class="stack"></div></div>';
+ $('detail').innerHTML='<div class="stack"><div class="row between"><div><h2 id="detail-title">'+esc(e.title)+'</h2><p class="muted">'+esc(dateOnly(e.event_date))+' · '+esc(e.event_type)+'</p></div><span class="badge" id="detail-status">'+esc(e.purge_requested_at?'Deletion pending':statusLabel(e.status))+'</span></div><div id="stats" class="stats">'+statHTML(s)+'</div><div class="row between"><small id="last-sync" aria-live="polite"></small><small>Ready contributions only</small></div><nav class="tabs" aria-label="Event management">'+tabs.map(([k,label])=>'<button data-tab="'+k+'" class="'+(tab===k?'active':'')+'" aria-pressed="'+(tab===k)+'">'+label+'</button>').join('')+'</nav><div id="pane" class="stack"></div></div>';
  $('detail').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(busy)return;tab=b.dataset.tab;drawDetail()});
  if(tab==='overview')overview();
  if(tab==='invite')invitation();
@@ -264,7 +270,53 @@ function options(values,current){return values.map(([v,l])=>'<option value="'+es
 function settings(){
  const {event:e,settings:s}=detailData,a=s.appearance||{},locked=!['upcoming','collecting'].includes(e.status);
  $('pane').innerHTML='<div class="panel stack"><h2>Event details</h2>'+(locked?notice('Event settings are locked once album preparation begins.'):'')+'<form id="settings-form" class="stack"><fieldset '+(locked?'disabled':'')+' class="stack settings-fields"><label>Event name<input id="title" maxlength="160" required value="'+esc(e.title)+'"></label><div class="grid"><label>Event date<input id="date" type="date" required value="'+esc(e.event_date)+'"></label><label>Event type<select id="type">'+options([['wedding','Wedding'],['birthday','Birthday'],['engagement','Engagement'],['other','Other event']],e.event_type)+'</select></label></div><h3 class="divider">Guest limits</h3><p class="muted">Leave a limit blank for unlimited per guest; use 0 to disable. Storage and abuse controls still apply.</p><div class="grid3">'+quota('photo','Photos',s.photo_limit)+quota('note','Notes',s.note_limit)+quota('tape','Tapes',s.tape_limit)+'</div><label>Tape duration (seconds)<input id="seconds" type="number" min="1" max="60" step="1" required value="'+esc(s.tape_max_seconds)+'"></label><h3 class="divider">Appearance</h3><div class="grid"><label>Guest language<select id="locale">'+options([['en','English'],['sq','Shqip'],['mk','Македонски'],['tr','Türkçe']],a.locale||'en')+'</select></label><label>Theme<select id="theme">'+options([['charcoal','Charcoal'],['burgundy','Burgundy'],['ivory','Ivory']],a.theme||'charcoal')+'</select></label></div><label>Invitation accent<input id="accent" type="color" value="'+esc(/^#[0-9a-f]{6}$/i.test(a.accent||'')?a.accent:'#dcc097')+'"></label><small>These preferences appear on the guest invitation.</small><button class="primary">Save changes</button></fieldset></form></div>';
+ if(admin)eventLifecycle(e);
  $('settings-form').onsubmit=ev=>{ev.preventDefault();const q=id=>$(id).value===''?null:Number($(id).value);mutate(()=>rpc('memori_update_event',{p_event:e.id,p_title:$('title').value.trim(),p_date:$('date').value,p_type:$('type').value,p_photo:q('photo'),p_note:q('note'),p_tape:q('tape'),p_seconds:q('seconds'),p_appearance:{...a,locale:$('locale').value,theme:$('theme').value,accent:$('accent').value}}),'Event settings saved.');};
+}
+function eventLifecycle(e){
+ const panel=document.createElement('section');panel.className='panel stack lifecycle';
+ const archived=e.status==='archived',guestWindow=e.status==='revealed'&&Date.parse(e.guest_access_until)>Date.now();
+ panel.innerHTML='<h2>Event lifecycle</h2><p class="muted">Archive hides this event from the active list and closes collection. Memories and finished videos are retained.</p>'+
+ (archived?'<p class="notice">This event is archived.</p>':'<button id="archive-event" '+(guestWindow?'disabled':'')+'>Archive event</button>')+
+ (guestWindow?'<small>Archive is available after the seven-day guest album window ends.</small>':'')+
+ '<div class="divider stack"><h3>Permanent deletion</h3><p class="muted">Permanently remove this event, guest records, photos, notes, tapes and both videos. This also ends guest access. Download anything you want to keep first.</p>'+
+ (e.purge_requested_at?'<p class="notice error">Deletion requested. Cleanup can be resumed after the five-minute upload safety window.</p>':'')+
+ '<button class="danger" id="delete-event">'+(e.purge_requested_at?'Finish permanent deletion':'Delete event permanently')+'</button></div>';
+ $('pane').append(panel);
+ if($('archive-event'))$('archive-event').onclick=async()=>{
+  if(busy||!confirm('Archive “'+e.title+'”? Collection will close. All memories and finished videos will be kept.'))return;
+  await mutate(async()=>{await rpc('memori_admin_archive_event',{p_event:e.id});eventView='archived';},'Event archived. Your memories are preserved.');
+ };
+ $('delete-event').onclick=()=>confirmEventDeletion(e);
+}
+async function deleteEventRequest(event,title){
+ const session=unwrap(await client.auth.getSession()).session;if(!session)throw Error('Sign in again.');
+ const {response,data}=await requestJSON(PROJECT_URL+'/functions/v1/memori-event-delete',{method:'POST',headers:{apikey:PUBLIC_KEY,Authorization:'Bearer '+session.access_token,'x-memori-event':event,'Content-Type':'text/plain'},body:title},60000);
+ if(!response.ok||!data)throw Error(data?.error||'Deletion interrupted. Refresh and retry from the archived event.');
+ return data;
+}
+function confirmEventDeletion(e){
+ if(!admin||busy)return;
+ const dialog=document.createElement('dialog');dialog.innerHTML='<form id="delete-event-form" class="stack"><h2>Delete event permanently?</h2><p>This cannot be undone. All event memories and generated videos will be lost. Guest access stops immediately.</p><p class="muted">Type the event name exactly: <strong>'+esc(e.title)+'</strong></p><label>Event name<input id="delete-event-name" required maxlength="320" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="muted">Deletion first closes the event and waits five minutes for uploads to stop. Finish cleanup from Archived if requested.</p><p id="delete-event-error" class="notice error" role="alert" hidden></p><div class="row"><button type="button" id="cancel-delete-event">Cancel</button><button type="submit" class="danger" id="confirm-delete-event" disabled>Delete permanently</button></div></form>';
+ document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.showModal();
+ const input=dialog.querySelector('#delete-event-name'),submit=dialog.querySelector('#confirm-delete-event'),cancel=dialog.querySelector('#cancel-delete-event'),err=dialog.querySelector('#delete-event-error');
+ input.oninput=()=>{submit.disabled=input.value!==e.title;};cancel.onclick=()=>dialog.close();
+ dialog.addEventListener('cancel',ev=>{if(busy)ev.preventDefault();});
+ dialog.querySelector('form').onsubmit=async ev=>{
+  ev.preventDefault();if(busy||input.value!==e.title)return;
+  busy=true;input.disabled=true;submit.disabled=true;cancel.disabled=true;err.hidden=true;submit.textContent='Processing…';
+  let result;
+  try{
+   // Large events are cleaned in bounded batches; never report success until
+   // the service verifies storage is empty and deletes the event row.
+   for(let i=0;i<10;i++){result=await deleteEventRequest(e.id,input.value);if(result.status!=='continue')break;}
+   if(!['deleted','waiting','continue'].includes(result?.status))throw Error('Unexpected cleanup response. Refresh and retry.');
+   eventView='archived';dialog.close();tab='overview';detailData=null;
+   busy=false;await refresh(true);
+   msg(result.status==='deleted'?'Event and its stored memories permanently deleted.':result.status==='waiting'?'Event closed. Finish permanent deletion from Archived in '+Math.max(1,Math.ceil(Number(result.retryAfter||300)/60))+' minute(s).':'Cleanup is progressing. Select Finish permanent deletion to continue.');
+  }catch(error){err.textContent=humanError(error);err.hidden=false;}
+  finally{busy=false;if(dialog.open){input.disabled=false;submit.disabled=input.value!==e.title;cancel.disabled=false;submit.textContent='Retry deletion';}}
+ };
 }
 function organizers(){
  const {event:e,organizers:list}=detailData;
@@ -283,7 +335,7 @@ async function mutate(work,success){
 }
 function createEvent(){
  if(busy)return;const dialog=document.createElement('dialog');dialog.innerHTML='<form id="new-event" class="stack"><h2>Create event</h2><label>Event name<input id="new-title" required maxlength="160" placeholder="e.g. Arta &amp; Besnik"></label><label>Event date<input id="new-date" type="date" required value="'+esc(localTime(new Date()).slice(0,10))+'"></label><label>Event type<select id="new-type"><option value="wedding">Wedding</option><option value="birthday">Birthday</option><option value="engagement">Engagement</option><option value="other">Other event</option></select></label><p class="muted">Default guest limits: 6 photos, 2 notes, 1 tape of up to 60 seconds.</p><p id="create-error" role="alert" class="notice error" hidden></p><div class="row"><button type="button" id="cancel-create">Cancel</button><button class="primary">Create event</button></div></form>';document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.showModal();
- $('cancel-create').onclick=()=>dialog.close();$('new-event').onsubmit=async ev=>{ev.preventDefault();if(busy)return;busy=true;const b=ev.currentTarget.querySelector('button.primary');b.disabled=true;try{const id=await rpc('memori_create_event',{p_title:$('new-title').value.trim(),p_event_date:$('new-date').value,p_event_type:$('new-type').value});dialog.close();selected=id;tab='settings';detailData=null;busy=false;await refresh(true);msg('Event created.');}catch(e){$('create-error').textContent=humanError(e);$('create-error').hidden=false;}finally{b.disabled=false;busy=false;}};
+ $('cancel-create').onclick=()=>dialog.close();$('new-event').onsubmit=async ev=>{ev.preventDefault();if(busy)return;busy=true;const b=ev.currentTarget.querySelector('button.primary');b.disabled=true;try{const id=await rpc('memori_create_event',{p_title:$('new-title').value.trim(),p_event_date:$('new-date').value,p_event_type:$('new-type').value});dialog.close();eventView='active';selected=id;tab='settings';detailData=null;busy=false;await refresh(true);msg('Event created.');}catch(e){$('create-error').textContent=humanError(e);$('create-error').hidden=false;}finally{b.disabled=false;busy=false;}};
 }
 // A private, same-tab cinema preview reuses the manager's authenticated client.
 if(cinemaMode){

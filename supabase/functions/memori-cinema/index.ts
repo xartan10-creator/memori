@@ -58,6 +58,9 @@ Deno.serve(async req=>{
   if(action==="portrait"){
    if(req.headers.get("content-type")?.split(";")[0]!=="image/jpeg")return reply({error:"Choose a JPEG photograph"},400);
    let b:Uint8Array;try{b=await readLimited(req,MAX_PHOTO);verify("photo",b);}catch{return reply({error:"Invalid or oversized photograph"},400);}
+   // Refuse archived/deleting events before any physical upload.
+   const currentEvent=await caller.from("events").select("status").eq("id",event).maybeSingle();
+   if(currentEvent.error||!currentEvent.data||!["upcoming","collecting","preparing"].includes(currentEvent.data.status))return reply({error:"Finale settings are locked"},409);
    const sha=await digest(b),upload=crypto.randomUUID(),key=event+"/portrait/"+upload+".jpg";
    const uploaded=await service.storage.from("memori-media").upload(key,b,{contentType:"image/jpeg",cacheControl:"0",upsert:false});
    if(uploaded.error)return reply({error:"Portrait upload interrupted"},503);
