@@ -7,7 +7,9 @@ out="_pages"
 rm -rf -- "$out"
 mkdir -p "$out"
 files=(
-  index.html admin/index.html organizer/index.html invite/index.html invite/open.js
+  admin/index.html organizer/index.html invite/index.html invite/open.js
+  landing/boot.js landing/site.js landing/style.css landing/icon.svg
+  landing/hero.jpg landing/poster.jpg landing/scan.jpg landing/capture.jpg landing/relive.jpg
   manage/app.js manage/guest-app.js manage/style.css manage/type.css
   manage/THIRD-PARTY-LICENSES.md
   manage/fonts/Manrope-OFL.txt manage/fonts/manrope-{greek,cyrillic-ext,cyrillic,latin-ext,latin,vietnamese}.woff2
@@ -19,22 +21,54 @@ files=(
 for file in "${files[@]}"; do
   install -D -m 0644 "$file" "$out/$file"
 done
+# Cloudflare serves the public homepage. Keep the complete original app at the
+# same origin and root-relative depth to preserve credentials, assets and links.
+install -m 0644 index.html "$out/experience.html"
+install -m 0644 landing/index.html "$out/index.html"
+install -m 0644 landing/invite-open.js "$out/invite/open.js"
 # Keep HTML fresh to avoid stale frontend bundles; no broad CORS or CSP changes.
 cat > "$out/_headers" <<'HEADERS'
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  X-Robots-Tag: noindex, nofollow
   Permissions-Policy: camera=(self), microphone=(self), geolocation=()
 /
   Cache-Control: no-cache
-/admin/
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action mailto:; frame-ancestors 'none'
+/experience
   Cache-Control: no-cache
-/organizer/
+  X-Robots-Tag: noindex, nofollow
+/experience.html
   Cache-Control: no-cache
-/invite/
+  X-Robots-Tag: noindex, nofollow
+/admin
+  X-Robots-Tag: noindex, nofollow
+/admin/*
   Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+/organizer
+  X-Robots-Tag: noindex, nofollow
+/organizer/*
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+/invite
+  X-Robots-Tag: noindex, nofollow
+/invite/*
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex, nofollow
+/album/*
+  X-Robots-Tag: noindex, nofollow
+/manage/*
+  X-Robots-Tag: noindex, nofollow
+/landing/*
+  X-Robots-Tag: noindex, nofollow
+/404*
+  X-Robots-Tag: noindex, nofollow
 HEADERS
+cat > "$out/robots.txt" <<'ROBOTS'
+User-agent: *
+Allow: /
+ROBOTS
 cat > "$out/404.html" <<'NOTFOUND'
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Memori — Page not found</title><style>body{background:#151617;color:#f4ecdf;font:18px system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}main{padding:24px;text-align:center}h1{font:52px Georgia,serif}a{color:#e2c08a}</style><main><h1>memori.</h1><p>This page could not be found.</p><a href="/">Return to Memori</a></main></html>
 NOTFOUND
