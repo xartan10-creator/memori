@@ -2,11 +2,16 @@ import {createClient} from "npm:@supabase/supabase-js@2.120.1";
 const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const auth=createClient(url,anon,options),service=createClient(url,secret,options);
-const origin="https://xartan10-creator.github.io",uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const cors={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-event,x-memori-photo","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
-const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
+const origin="https://xartan10-creator.github.io";
+const allowedOrigins=new Set([origin,"https://memori-events.pages.dev"]);
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 Deno.serve(async req=>{
- if(req.headers.get("origin")&&req.headers.get("origin")!==origin)return reply({error:"Origin denied"},403);
+ const incomingOrigin=req.headers.get("origin");
+ const cors:Record<string,string>={"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-event,x-memori-photo","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
+ if(!incomingOrigin||allowedOrigins.has(incomingOrigin))cors["Access-Control-Allow-Origin"]=incomingOrigin||origin;
+ const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
+ 
+ if(incomingOrigin&&!allowedOrigins.has(incomingOrigin))return reply({error:"Origin denied"},403);
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return reply({error:"Method not allowed"},405);
  const token=req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];

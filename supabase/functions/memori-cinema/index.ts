@@ -4,10 +4,10 @@ import {verifyMP4,MAX_VIDEO,explainVideoError} from "./mp4.ts";
 const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,secret=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const opts={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
 const service=createClient(url,secret,opts),auth=createClient(url,anon,opts);
-const origin="https://xartan10-creator.github.io",bucket="memori-albums";
+const origin="https://xartan10-creator.github.io";
+const allowedOrigins=new Set([origin,"https://memori-events.pages.dev"]);
+const bucket="memori-albums";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const cors={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-action,x-memori-event,x-memori-album,x-memori-aspect,x-memori-download,x-memori-duration","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
-const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
 let bucketReady=false;
 async function ensureBucket(){
  if(bucketReady)return;let r=await service.storage.getBucket(bucket);
@@ -21,9 +21,13 @@ async function readLimited(req:Request,limit:number){
  try{while(true){const {done,value}=await r.read();if(done)break;if(!value)continue;size+=value.byteLength;if(size>limit){await r.cancel();throw Error("too_large");}parts.push(value);}}finally{r.releaseLock();}
  const out=new Uint8Array(size);let off=0;for(const part of parts){out.set(part,off);off+=part.length;}return out;
 }
-const rpcError=(e:{code?:string,message?:string})=>reply({error:e.code==="22023"||e.code==="42501"?e.message:"The request could not be completed. Please retry."},e.code==="42501"?403:e.code==="22023"?409:503);
 Deno.serve(async req=>{
- const o=req.headers.get("origin");if(o&&o!==origin)return reply({error:"Origin denied"},403);
+ const incomingOrigin=req.headers.get("origin");
+ const cors:Record<string,string>={"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-action,x-memori-event,x-memori-album,x-memori-aspect,x-memori-download,x-memori-duration","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
+ if(!incomingOrigin||allowedOrigins.has(incomingOrigin))cors["Access-Control-Allow-Origin"]=incomingOrigin||origin;
+ const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
+ const rpcError=(e:{code?:string,message?:string})=>reply({error:e.code==="22023"||e.code==="42501"?e.message:"The request could not be completed. Please retry."},e.code==="42501"?403:e.code==="22023"?409:503);
+ if(incomingOrigin&&!allowedOrigins.has(incomingOrigin))return reply({error:"Origin denied"},403);
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return reply({error:"Method not allowed"},405);
  const jwt=req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];if(!jwt)return reply({error:"Session required"},401);

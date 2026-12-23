@@ -6,9 +6,8 @@ const service=createClient(url,secret,opts);
 const auth=createClient(url,anon,opts);
 const bucket="memori-media";
 const origin="https://xartan10-creator.github.io";
+const allowedOrigins=new Set([origin,"https://memori-events.pages.dev"]);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const cors={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-event,x-memori-client,x-memori-kind","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
-const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
 let bucketReady=false;
 async function ensureBucket(){
  if(bucketReady)return;
@@ -31,7 +30,11 @@ async function readLimited(req:Request,limit:number){
 }
 Deno.serve(async req=>{
  const incomingOrigin=req.headers.get("origin");
- if(incomingOrigin&&incomingOrigin!==origin)return reply({error:"Origin denied"},403);
+ const cors:Record<string,string>={"Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-memori-event,x-memori-client,x-memori-kind","Access-Control-Allow-Methods":"POST,OPTIONS","Vary":"Origin"};
+ if(!incomingOrigin||allowedOrigins.has(incomingOrigin))cors["Access-Control-Allow-Origin"]=incomingOrigin||origin;
+ const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
+ 
+ if(incomingOrigin&&!allowedOrigins.has(incomingOrigin))return reply({error:"Origin denied"},403);
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return reply({error:"Method not allowed"},405);
  const token=req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
