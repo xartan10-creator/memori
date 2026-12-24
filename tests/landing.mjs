@@ -50,7 +50,7 @@ assert(lex);
 for (const lang of ['sq','mk','tr']){
  for(const key of Object.keys(lex.en))assert(typeof lex[lang][key]==='string'&&lex[lang][key].trim(),lang+' missing '+key);
  nodes.get('language').value=lang;nodes.get('language').events.change();
- assert.equal(doc.documentElement.lang,lang);assert(nodes.get('watch-demo').href.endsWith('&lang='+lang));
+ assert.equal(doc.documentElement.lang,lang);assert.equal(nodes.get('watch-demo').href,'#showcase');
 }
 nodes.get('language').value='en';nodes.get('language').events.change();
 const menu=nodes.get('menu-toggle'), panel=nodes.get('mobile-menu');menu.events.click();assert(!panel.hidden);assert.equal(menu.getAttribute('aria-expanded'),'true');doc.events.keydown({key:'Escape'});assert(panel.hidden&&menu.focused);

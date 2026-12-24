@@ -9,6 +9,7 @@ mkdir -p "$out"
 files=(
   admin/index.html organizer/index.html invite/index.html invite/open.js
   landing/boot.js landing/site.js landing/style.css landing/icon.svg
+  landing/showcase.js landing/showcase.css landing/showcase-score.mp3
   landing/hero.jpg landing/poster.jpg landing/scan.jpg landing/capture.jpg landing/relive.jpg
   manage/app.js manage/guest-app.js manage/style.css manage/type.css
   manage/THIRD-PARTY-LICENSES.md

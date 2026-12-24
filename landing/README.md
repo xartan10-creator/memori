@@ -9,8 +9,9 @@ invite redirect to go straight to the original experience. No Supabase change,
 guest credential migration or new paid service is needed.
 
 The hero/album/step images are fictional generated editorial imagery, not client
-memories. The sample album link opens the existing real demo with fictional
-sample contributions. Guest and organizer routes remain protected by the
+memories. The homepage showcase opens an independent 45-second promotional film with fictional
+sample contributions, a soundtrack, and a clear illustrative-memories disclosure.
+The original event album renderer and guest experience are unchanged. Guest and organizer routes remain protected by the
 existing backend. The public home may be indexed; the original app, management,
 invitation and album routes retain noindex headers. Search indexing itself
 depends on search engines and is not guaranteed.
@@ -28,3 +29,5 @@ or clipboard is unavailable. No actual inquiry was sent by tests.
 Run `bash scripts/build-pages.sh && node tests/landing.mjs`. Verify the landing
 page at phone and desktop widths, including the mail-client handoff on actual
 devices, before advertising it publicly.
+
+Run `node tests/showcase.mjs` with Playwright and Chromium installed to check the showcase in desktop and phone viewports.

@@ -1,0 +1,22 @@
+#showcase{max-width:none;max-height:none;margin:0;padding:0;border:0;width:100%;height:100%;height:100dvh;background:#11100f;color:#f7efe1;overflow:hidden;font-family:Manrope,system-ui,sans-serif}
+#showcase::backdrop{background:#11100f}
+html:has(#showcase[open]){overflow:hidden}
+.showcase-stage{position:relative;width:100%;height:100%;isolation:isolate}
+#showcase-canvas{position:absolute;width:100%;height:100%;inset:0;display:block}
+.showcase-top{position:absolute;top:max(env(safe-area-inset-top),16px);left:clamp(16px,4vw,48px);right:clamp(16px,4vw,48px);display:flex;align-items:center;justify-content:space-between}
+.showcase-mark{font:clamp(22px,3vw,34px) Georgia,serif;text-shadow:0 1px 12px #000}
+#showcase button:not(.btn){border:0;border-radius:40px;color:#f7efe1;background:#171615b8;min-height:44px;min-width:44px;cursor:pointer;padding:10px 17px;font:inherit}
+#showcase-close{font-size:30px!important;line-height:1;padding:4px 12px!important}
+.showcase-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;text-align:center;padding:28px;background:#100f0eed}
+.showcase-overlay h2{font:normal clamp(30px,6vw,54px)/1.1 Georgia,serif;margin:0;max-width:680px}
+.showcase-overlay p{font-size:15px;color:#d6c5ab;margin:0;max-width:500px}
+.showcase-overlay .btn{min-width:180px;justify-content:center}
+.showcase-top,.showcase-controls,.showcase-disclosure{z-index:2}
+.showcase-controls{position:absolute;bottom:max(35px,calc(env(safe-area-inset-bottom) + 24px));left:50%;width:min(88%,620px);transform:translateX(-50%);display:flex;align-items:center;gap:12px}
+.showcase-controls progress{flex:1;min-width:0;height:3px;accent-color:#e6cba1;border:0;background:#b8ac9955}
+.showcase-controls progress::-webkit-progress-bar{background:#b8ac9955}
+.showcase-controls progress::-webkit-progress-value{background:#e6cba1}
+.showcase-controls progress::-moz-progress-bar{background:#e6cba1}
+.showcase-disclosure{position:absolute;bottom:max(6px,env(safe-area-inset-bottom));left:0;right:0;text-align:center;color:#e6dccac4;text-shadow:0 1px 4px #000;font-size:10px;pointer-events:none}
+#showcase [hidden]{display:none!important}
+#showcase button:focus-visible,#showcase a:focus-visible{outline:2px solid #e6cba1;outline-offset:4px}

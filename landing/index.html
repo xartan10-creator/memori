@@ -18,7 +18,9 @@
 <link rel="preload" href="landing/hero.jpg" as="image">
 <link rel="stylesheet" href="manage/type.css?v=1.1.1">
 <link rel="stylesheet" href="landing/style.css?v=1">
-<script defer src="landing/site.js?v=1"></script>
+<script defer src="landing/site.js?v=2"></script>
+<link rel="stylesheet" href="landing/showcase.css?v=1">
+<script defer src="landing/showcase.js?v=1"></script>
 </head>
 <body id="top">
 <a class="skip" href="#main" data-t="skip">Skip to content</a>
@@ -68,9 +70,9 @@
       <h2 data-t="memoryTitle">The memories they see.</h2>
       <p data-t="memoryText">Photos, letters and voices come together in one cinematic film. See what your celebration could become.</p>
     </div>
-    <a class="film-poster" id="watch-demo" href="./?demo=1&amp;album=1&amp;cinema=1&amp;photos=10&amp;finale=auto&amp;lang=en" target="_blank" rel="noopener">
+    <a class="film-poster" id="watch-demo" href="#showcase" aria-haspopup="dialog">
       <img src="landing/poster.jpg" alt="" width="1600" height="900" loading="lazy" decoding="async">
-      <span class="film-overlay"><span class="play" aria-hidden="true"><span></span></span><span data-t="watch">Watch the sample album</span><small data-t="sample">Illustrative memories · opens in a new tab</small></span>
+      <span class="film-overlay"><span class="play" aria-hidden="true"><span></span></span><span data-t="watch">Watch the experience</span><small data-t="sample">45-second showcase · illustrative memories</small></span>
     </a>
     <div class="film-caption">
       <span data-t="filmCaption">A cinematic reveal for phones and the big screen.</span>
@@ -126,5 +128,23 @@
     <div class="footer-meta"><a href="mailto:xhaferidesign@gmail.com">xhaferidesign@gmail.com</a><small data-t="illustrative">Website imagery and demonstration memories are illustrative.</small></div>
   </div>
 </footer>
+<dialog id="showcase" aria-labelledby="showcase-title">
+  <div class="showcase-stage">
+    <canvas id="showcase-canvas" aria-hidden="true"></canvas>
+    <div class="showcase-top"><span class="showcase-mark">memori.</span><button id="showcase-close" type="button" aria-label="Close showcase">×</button></div>
+    <div id="showcase-overlay" class="showcase-overlay">
+      <h2 id="showcase-title">The Memori experience</h2>
+      <p id="showcase-status" aria-live="polite">Preparing the film…</p>
+      <button class="btn" id="showcase-play" type="button" hidden>Play</button>
+      <a class="btn" href="#booking" id="showcase-book" hidden>Book your event</a>
+    </div>
+    <div class="showcase-controls" id="showcase-controls" hidden>
+      <button id="showcase-pause" type="button">Pause</button>
+      <progress id="showcase-progress" max="45" value="0" aria-label="Film progress"></progress>
+      <button id="showcase-sound" type="button">Mute</button>
+    </div>
+    <span class="showcase-disclosure" id="showcase-disclosure">Illustrative memories</span>
+  </div>
+</dialog>
 </body>
 </html>

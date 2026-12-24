@@ -2,7 +2,6 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const CONTACT = 'xhaferidesign@gmail.com';
-  const DEMO = './?demo=1&album=1&cinema=1&photos=10&finale=auto';
   const en = {
     headline:'One night.\nA thousand\nperspectives.',
     menuOpen:'Open menu',menuClose:'Close menu',title:'Memori — One night. A thousand perspectives.',
@@ -17,7 +16,7 @@
   const sq = {
     skip:'Kalo te përmbajtja',experience:'Përvoja',how:'Si funksionon',faq:'Pyetje të shpeshta',language:'Gjuha',organizer:'Hyrja e organizatorit',book:'Rezervo eventin',return:'Kthehu te eventi yt',admin:'Administrimi',
     headline:'Një natë.\nNjë mijë\nkëndvështrime.',subhead:'Përjetoje sërish ditën tënde të veçantë përmes syve, fjalëve dhe zërave të njerëzve që do.',discover:'Zbulo përvojën',
-    memoryTitle:'Kujtimet nga sytë e tyre.',memoryText:'Fotot, letrat dhe zërat bashkohen në një film kinematografik. Shih si mund të përjetohet festa jote.',watch:'Shiko një album demonstrues',sample:'Kujtime ilustruese · hapet në një skedë të re',filmCaption:'Një prezantim kinematografik për telefon dhe ekran të madh.',tryGuest:'Provo përvojën e të ftuarit',
+    memoryTitle:'Kujtimet nga sytë e tyre.',memoryText:'Fotot, letrat dhe zërat bashkohen në një film kinematografik. Shih si mund të përjetohet festa jote.',watch:'Përjeto Memori',sample:'45 sekonda · kujtime ilustruese',filmCaption:'Një prezantim kinematografik për telefon dhe ekran të madh.',tryGuest:'Provo përvojën e të ftuarit',
     howTitle:'Si funksionon.',howSub:'Pa shkarkuar asnjë aplikacion. Mjafton të krijoni kujtime.',scan:'Skano.',scanText:'Të ftuarit skanojnë kodin QR të eventit dhe shkruajnë emrin. Nuk kanë nevojë të shkarkojnë aplikacion.',capture:'Ruaj çastet.',captureText:'Bëj foto, shkruaj një letër ose regjistro një mesazh me zë. Çdo i ftuar kontribuon kur të dëshirojë.',relive:'Përjetoji sërish.',reliveText:'Kur të vijë momenti, shijojeni albumin kinematografik së bashku. Të ftuarit mund ta shikojnë dhe ta shkarkojnë filmin e përfunduar.',
     celebrate:'Për ditët që nuk do t’i harrosh kurrë.',celebrateText:'Dasma, ditëlindje, përvjetorë dhe festa. Kudo ku njerëzit mblidhen bashkë, ka një histori që ia vlen të ruhet.',
     bookTitle:'Bëje natën tënde të paharrueshme.',bookText:'Na trego pak për festën tënde. Do të flasim për datën, organizimin e eventit dhe mundësitë që të përshtaten.',
@@ -36,7 +35,7 @@
   const mk = {
     skip:'Прескокни до содржината',experience:'Доживувањето',how:'Како функционира',faq:'Чести прашања',language:'Јазик',organizer:'Најава за организатори',book:'Резервирај настан',return:'Врати се на твојот настан',admin:'Администрација',
     headline:'Една вечер.\nИлјада\nперспективи.',subhead:'Доживеј го повторно твојот посебен ден низ очите, зборовите и гласовите на луѓето што ги сакаш.',discover:'Откриј го доживувањето',
-    memoryTitle:'Спомени низ нивните очи.',memoryText:'Фотографиите, писмата и гласовите се спојуваат во еден филм. Погледни како може да изгледа твојата прослава.',watch:'Погледни пример на албум',sample:'Илустративни спомени · се отвора ново јазиче',filmCaption:'Филмска проекција за телефони и голем екран.',tryGuest:'Пробај го гостинското доживување',
+    memoryTitle:'Спомени низ нивните очи.',memoryText:'Фотографиите, писмата и гласовите се спојуваат во еден филм. Погледни како може да изгледа твојата прослава.',watch:'Доживеј го Memori',sample:'45 секунди · илустративни спомени',filmCaption:'Филмска проекција за телефони и голем екран.',tryGuest:'Пробај го гостинското доживување',
     howTitle:'Како функционира.',howSub:'Без инсталирање апликација. Само создавајте спомени.',scan:'Скенирај.',scanText:'Гостите го скенираат QR-кодот за настанот и го внесуваат своето име. Не мора да преземаат апликација.',capture:'Зачувај.',captureText:'Фотографирај, напиши писмо или сними гласовна порака. Секој гостин може да придонесе кога сака.',relive:'Доживеј повторно.',reliveText:'Кога ќе дојде моментот, погледнете го филмскиот албум заедно. Гостите можат да го гледаат и преземат готовиот филм.',
     celebrate:'За деновите што никогаш нема да ги заборавиш.',celebrateText:'Свадби, родендени, годишнини и прослави. Секаде каде што луѓето се заедно, има приказна вредна за зачувување.',
     bookTitle:'Направи ја твојата вечер незаборавна.',bookText:'Раскажи ни малку за твојата прослава. Ќе разговараме за достапноста, организацијата и можностите што ти одговараат.',
@@ -55,7 +54,7 @@
   const tr = {
     skip:'İçeriğe geç',experience:'Deneyim',how:'Nasıl çalışır',faq:'Sık sorulan sorular',language:'Dil',organizer:'Organizatör girişi',book:'Etkinliğini planla',return:'Etkinliğine dön',admin:'Yönetim',
     headline:'Bir gece.\nBin farklı\nbakış açısı.',subhead:'Özel gününü sevdiklerinin gözünden, sözlerinden ve seslerinden yeniden yaşa.',discover:'Deneyimi keşfet',
-    memoryTitle:'Onların gözünden anılar.',memoryText:'Fotoğraflar, mektuplar ve sesler sinematik bir filmde buluşur. Kutlamanın nasıl bir anıya dönüşebileceğini gör.',watch:'Örnek albümü izle',sample:'Temsili anılar · yeni sekmede açılır',filmCaption:'Telefonlar ve büyük ekranlar için sinematik bir gösterim.',tryGuest:'Misafir deneyimini dene',
+    memoryTitle:'Onların gözünden anılar.',memoryText:'Fotoğraflar, mektuplar ve sesler sinematik bir filmde buluşur. Kutlamanın nasıl bir anıya dönüşebileceğini gör.',watch:'Memori deneyimini izle',sample:'45 saniye · temsili anılar',filmCaption:'Telefonlar ve büyük ekranlar için sinematik bir gösterim.',tryGuest:'Misafir deneyimini dene',
     howTitle:'Nasıl çalışır?',howSub:'Uygulama yüklemeye gerek yok. Sadece anılar biriktir.',scan:'Tarat.',scanText:'Misafirler etkinliğinin QR kodunu taratır ve adlarını girer. Uygulama indirmeleri gerekmez.',capture:'Anı biriktir.',captureText:'Fotoğraf çek, mektup yaz veya sesli bir mesaj bırak. Her misafir istediği zaman katkıda bulunabilir.',relive:'Yeniden yaşa.',reliveText:'Zamanı geldiğinde sinematik albümü birlikte izleyin. Misafirler tamamlanan filmi izleyebilir ve indirebilir.',
     celebrate:'Asla unutmayacağın günler için.',celebrateText:'Düğünler, doğum günleri, yıldönümleri ve kutlamalar. İnsanların bir araya geldiği her yerde saklanmaya değer bir hikâye vardır.',
     bookTitle:'Geceni unutulmaz kıl.',bookText:'Kutlamandan biraz bahset. Uygun tarihleri, etkinlik hazırlığını ve sana uygun seçenekleri birlikte konuşalım.',
@@ -95,7 +94,7 @@
     $('language').value = lang;
     $('language').setAttribute('aria-label',words('language'));
     $('menu-toggle').setAttribute('aria-label', words($('menu-toggle').getAttribute('aria-expanded')==='true'?'menuClose':'menuOpen'));
-    $('watch-demo').href = DEMO + '&lang=' + lang;
+    $('watch-demo').href = '#showcase';
     document.querySelector('.scan-photo').setAttribute('alt',words('scanAlt'));
     document.querySelector('.capture-photo').setAttribute('alt',words('captureAlt'));
     document.querySelector('.relive-photo').setAttribute('alt',words('reliveAlt'));
