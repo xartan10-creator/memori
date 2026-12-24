@@ -7,15 +7,15 @@
   if (!ctx) return;
   const poster = $('watch-demo'), overlay = $('showcase-overlay'), controls = $('showcase-controls');
   const playBtn = $('showcase-play'), book = $('showcase-book'), pauseBtn = $('showcase-pause'), soundBtn = $('showcase-sound');
-  const audio = new Audio('landing/showcase-score.mp3');
+  const audio = new Audio('landing/showcase-score.mp3?v=2');
   audio.preload = 'metadata';
   const words = {
     en:['The Memori experience','Preparing the film…','Play','Watch again','Book your event','Pause','Continue','Mute','Unmute','Close showcase','Illustrative memories','A night seen through their eyes.','In their own words.','A voice to keep.','One night. A thousand perspectives.','Your night.','Their memories.','Yours forever.','May you never stop finding joy in the little things.','With love, Nora','Unable to load the film. Please try again.'],
-    sq:['Përvoja Memori','Filmi po përgatitet…','Luaje filmin','Shikoje sërish','Rezervo eventin','Ndalo','Vazhdo','Pa zë','Aktivizo zërin','Mbylle filmin','Kujtime ilustruese','Një natë, përmes syve të tyre.','Me fjalët e tyre.','Një zë për ta ruajtur.','Një natë. Një mijë këndvështrime.','Nata jote.','Kujtimet e tyre.','Të tuat përgjithmonë.','Uroj që të gjeni gjithmonë gëzim në gjërat e vogla.','Me dashuri, Nora','Filmi nuk u ngarkua. Provo përsëri.'],
-    mk:['Доживувањето Memori','Филмот се подготвува…','Пушти го филмот','Гледај повторно','Резервирај настан','Пауза','Продолжи','Исклучи звук','Вклучи звук','Затвори го филмот','Илустративни спомени','Една вечер низ нивните очи.','Со нивни зборови.','Глас за паметење.','Една вечер. Илјада перспективи.','Твојата вечер.','Нивните спомени.','Твои засекогаш.','Секогаш наоѓајте радост во малите нешта.','Со љубов, Нора','Филмот не се вчита. Обиди се повторно.'],
-    tr:['Memori deneyimi','Film hazırlanıyor…','Filmi oynat','Tekrar izle','Etkinliğini planla','Duraklat','Devam et','Sesi kapat','Sesi aç','Filmi kapat','Temsili anılar','Onların gözünden bir gece.','Kendi sözleriyle.','Saklanacak bir ses.','Bir gece. Bin farklı bakış açısı.','Senin gecen.','Onların anıları.','Sonsuza dek senin.','Küçük şeylerde mutluluk bulmayı hiç bırakmayın.','Sevgiler, Nora','Film yüklenemedi. Tekrar dene.']
+    sq:['Përvoja me Memori','Po përgatitet filmi…','Shiko filmin','Shikoje përsëri','Rezervo eventin','Pauzë','Vazhdo','Çaktivizo zërin','Aktivizo zërin','Mbyll filmin','Kujtime të krijuara për demonstrim','Një natë, e parë me sytë e tyre.','Urime që mbeten në zemër.','Edhe zërat bëhen kujtime.','Çast pas çasti, e gjithë historia.','Festa jote.','Kujtimet e tyre.','Me ty përgjithmonë.','Ju uroj një jetë plot dashuri, të qeshura dhe gëzim në gjërat e vogla.','Me dashuri, Nora','Filmi nuk u hap. Provo përsëri.'],
+    mk:['Доживеј го Memori','Филмот се подготвува…','Пушти го филмот','Погледни повторно','Резервирај настан','Пауза','Продолжи','Исклучи звук','Вклучи звук','Затвори го филмот','Спомени создадени за демонстрација','Една вечер, видена низ нивните очи.','Желби што остануваат во срцето.','И гласовите стануваат спомени.','Миг по миг, целата приказна.','Твојата прослава.','Нивните спомени.','Со тебе засекогаш.','Ви посакувам живот исполнет со љубов, смеа и радост во малите нешта.','Со љубов, Нора','Филмот не се вчита. Обиди се повторно.'],
+    tr:['Memori deneyimi','Film hazırlanıyor…','Filmi izle','Yeniden izle','Etkinliğini planla','Duraklat','Devam et','Sesi kapat','Sesi aç','Filmi kapat','Tanıtım için hazırlanmış temsili anılar','Bir gece, sevdiklerinin gözünden.','Kalpten gelen dilekler.','Sesler de anıya dönüşür.','Anılar birleşir, hikâyen tamamlanır.','Senin gecen.','Onların anıları.','Ömür boyu seninle.','Bir ömür boyu sevgi, kahkaha ve küçük mutluluklar sizinle olsun.','Sevgiler, Nora','Film açılamadı. Lütfen tekrar dene.']
   };
-  let t = words.en, images, items, mosaic, table, vignette, artLang, W=1,H=1, cssW=1,cssH=1;
+  let t = words.en, images, items, mosaic, mosaicLayout, mosaicScene, table, vignette, artLang, W=1,H=1, cssW=1,cssH=1;
   let loadTask, playing=false, elapsed=0, startTime=0, lastFrame=-Infinity, raf=0, run=0, ready=false, muted=false, soundClock=false, playback=0;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = x => Math.max(0,Math.min(1,x));
@@ -62,19 +62,38 @@
     const lines=wrapped(p,t[18],402,31,'italic Georgia');lines.forEach((s,i)=>lineText(p,s,50,77+i*42,31,'#344965','left','italic Georgia'));
     lineText(p,t[19],448,323,25,'#344965','right','italic Georgia');return c;
   }
-  function makeMosaic(){
-    const cols=30,rows=40,cell=24,m=surface(cols*cell,rows*cell),p=m.getContext('2d');
-    const sample=surface(cols,rows),q=sample.getContext('2d',{willReadFrequently:true});q.drawImage(images.portrait,0,0,cols,rows);const pixels=q.getImageData(0,0,cols,rows).data;
-    const tiny=surface(1,1),a=tiny.getContext('2d',{willReadFrequently:true}),colors=[];
-    for(let i=0;i<24;i++){a.drawImage(images.sheet,i%6*256,Math.floor(i/6)*256,256,256,0,0,1,1);colors.push(Array.from(a.getImageData(0,0,1,1).data).slice(0,3))}
-    for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
-      const [r,g,b]=pixels.slice((y*cols+x)*4,(y*cols+x)*4+3);
-      let best=0,score=Infinity;
-      colors.forEach((v,i)=>{const d=(v[0]-r)**2+(v[1]-g)**2+(v[2]-b)**2+((x*13+y*7+i*17)%23)*90;if(d<score){score=d;best=i}});
-      p.drawImage(images.sheet,best%6*256,Math.floor(best/6)*256,256,256,x*cell,y*cell,cell,cell);
-      p.fillStyle='rgba('+r+','+g+','+b+',.53)';p.fillRect(x*cell,y*cell,cell,cell);
+  // Use the exact production mosaic functions from album/cinema.js. Only
+  // the showcase's private, fictional tabletop and data are adapted.
+  const demoState={epoch:1,cover:null,name:'Arben & Elira',date:'',index:0,export:false};
+  globalThis.A=demoState;
+  globalThis.magicCanvas=(w,h)=>surface(Math.max(1,Math.round(w)),Math.max(1,Math.round(h)));
+  globalThis.reducedAlbum=()=>reduced.matches;
+  globalThis.albumTitleA=(g,s,x,y,w,z,color)=>{g.font=z+'px Georgia';if(g.measureText(s).width>w)z*=w/g.measureText(s).width;lineText(g,s,x,y,z,color);};
+  globalThis.fitTextA=(g,s,x,y,w,z,min,color,font)=>{g.font=z+'px '+font;z=Math.max(min,Math.min(z,z*w/Math.max(1,g.measureText(s).width)));lineText(g,s,x,y,z,color,'center',font);};
+  // The production finale's camera uses the original renderer's world units
+  // (1000 per short canvas edge). The adapter preserves this showcase table.
+  cineRenderTable=(g,l,cam,w,h,index,tm,alpha=1)=>{
+    g.save();g.globalAlpha*=alpha;renderTable(34,[cam.x,cam.y,cam.z*Math.min(w,h)/1000]);g.restore();
+  };
+  function prepareMosaic(){
+    if(mosaic)return;
+    const sheet=images.sheet,tw=sheet.width/6,th=sheet.height/4;
+    const memories=new Map();
+    for(let i=0;i<24;i++){
+      const tile=surface(Math.round(tw),Math.round(th));tile.getContext('2d').drawImage(sheet,i%6*tw,Math.floor(i/6)*th,tw,th,0,0,tile.width,tile.height);
+      memories.set('sheet:'+i,{type:'photo',albumImage:tile});
     }
-    return m;
+    for(const key of ['hero','p1','p2','p3','p4'])memories.set(key,{type:'photo',albumImage:images[key]});
+    demoState.cover=images.portrait;
+    mosaicScene={kind:'mosaic',style:'portrait',items:[...memories.values()],duration:18};
+    mosaic=cineMosaic(mosaicScene.items,demoState.cover);
+    if(!mosaic.ok)throw Error('Production mosaic failed: '+mosaic.reason);
+    return memories;
+  }
+  let mosaicMemories;
+  function prepareLayout(){
+    const k=1000/Math.min(W,H),[x,y,z]=camera(32.5),[ox,oy,oz]=camera(34);
+    mosaicLayout={vw:W*k,vh:H*k,overview:{x:ox,y:oy,z:oz*k},groups:[{end:{x,y,z:z*k}}],objects:items.filter(i=>i.memory).map(i=>({m:i.memory,x:i.x,y:i.y,w:i.w,h:i.h,rotation:i.r}))};
   }
   function prepare(){
     if(items&&artLang===document.documentElement.lang)return;
@@ -91,10 +110,11 @@
       ['p2',1000,110,355,268,-.13,'Hana',undefined,6.1],
       ['p4',88,475,250,340,-.055,'Luan',undefined,6.5]
     ];
-    items=configs.map(([key,x,y,w,h,r,name,tile,at])=>({x,y,w,h,r,at,im:card(images[key],w,h,name,tile)}));
+    mosaicMemories=mosaicMemories||prepareMosaic();
+    items=configs.map(([key,x,y,w,h,r,name,tile,at])=>({x,y,w,h,r,at,memory:mosaicMemories.get(tile===undefined?key:'sheet:'+tile),im:card(images[key],w,h,name,tile)}));
     items.push({x:1215,y:785,w:470,h:350,r:-.09,at:19.1,im:note()});
     items.push({x:770,y:465,w:440,h:262,r:.10,at:25.1,im:images.tape});
-    mosaic=mosaic||makeMosaic();
+
   }
   function resize(){
     const rect=canvas.getBoundingClientRect();cssW=Math.max(1,rect.width);cssH=Math.max(1,rect.height);
@@ -102,6 +122,7 @@
     W=Math.round(cssW*d);H=Math.round(cssH*d);canvas.width=W;canvas.height=H;
     vignette=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.20,W/2,H/2,Math.hypot(W,H)*.56);
     vignette.addColorStop(0,'#0000');vignette.addColorStop(.68,'#0001');vignette.addColorStop(1,'#000a');
+    if(items)prepareLayout();
     if(ready) draw(elapsed);
   }
   function title(s,y,size,color='#f4ead8'){
@@ -127,8 +148,7 @@
     const zoom=[wide,0,0,0,0,0,0,fit(570,435),fit(650,455),fit(520,410),fit(455,290)];
     return [lerp(a[1],b[1],f),lerp(a[2],b[2],f),lerp(zoom[a[3]],zoom[b[3]],f)];
   }
-  function tabletop(time){
-    const [x,y,z]=camera(reduced.matches?(cameras.filter(a=>a[0]<=time).at(-1)?.[0]||4):time);
+  function renderTable(time,[x,y,z]){
     // Soft dark continuation outside the edges of the physical table.
     cover(ctx,images.table,0,0,W,H);ctx.fillStyle='#0008';ctx.fillRect(0,0,W,H);
     ctx.save();ctx.translate(W/2,H/2);ctx.scale(z,z);ctx.translate(-x,-y);ctx.drawImage(table,0,0);
@@ -139,35 +159,35 @@
       ctx.drawImage(item.im,-width/2,-height/2,width,height);ctx.restore();
     }
     ctx.restore();ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H);
+  }
+  function tabletop(time){
+    renderTable(time,camera(reduced.matches?(cameras.filter(a=>a[0]<=time).at(-1)?.[0]||4):time));
     const label=time<19.5?t[11]:time<25.2?t[12]:t[13];
     const fade=time<19.5?show(time,5,19.5):time<25.2?show(time,20.1,25.4):show(time,26.1,33.5);
     bottom(label,fade);
   }
   function reveal(time){
-    // Build the portrait from 40 precomposed strips, then resolve into the
-    // original high-resolution image without changing the composition.
-    const f=smooth((time-34)/5.0), vh=Math.min(H*.79,W*1.18),vw=vh*.75;
-    const size=lerp(1.16,1,f),w=vw*size,h=vh*size,x=(W-w)/2,y=(H-h)/2-H*.035;
-    for(let i=0;i<40;i++){
-      const q=smooth((time-34-(i%7)*.13-Math.floor(i/7)*.12)/2.0);
-      ctx.save();ctx.globalAlpha=q;ctx.drawImage(mosaic,0,i*24,mosaic.width,24,x+(i%2?1:-1)*(1-q)*W*.60,y+i*h/40,w,h/40+.8);ctx.restore();
-    }
-    ctx.save();ctx.globalAlpha=smooth((time-37.4)/2.0)*.81;ctx.drawImage(images.portrait,x,y,w,h);ctx.restore();
-    bottom(t[14],show(time,37.9,41.2,.7));ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H);
+    // No imitation: the live album's exact color-matching, anchor selection,
+    // optical match dissolve, high-detail zoom and final portrait framing.
+    cineMosaicFrame(ctx,mosaicLayout,mosaicScene,W,H,time);
   }
   function draw(time){
     ctx.fillStyle='#11100f';ctx.fillRect(0,0,W,H);
     if(time<4.7){
       ctx.save();ctx.globalAlpha=show(time,0,4.8,.9);
       title('Arben & Elira',.47,Math.min(W*.087,H*.097));title('memori.',.57,Math.min(W*.039,H*.039),'#d5b78c');ctx.restore();
-    }else if(time<34){
-      tabletop(time);
-      const fade=1-show(time,4.6,34,.47);ctx.fillStyle='rgba(17,16,15,'+fade+')';ctx.fillRect(0,0,W,H);
-    }else if(time<41.2){
-      reveal(reduced.matches?Math.max(37,time):time);
-      ctx.fillStyle='rgba(17,16,15,'+smooth((time-40.4)/.8)+')';ctx.fillRect(0,0,W,H);
+    }else if(time<23){
+      // Keep the 45-second showcase; give the full real 18-second reveal
+      // room to breathe, with the earlier tabletop scenes slightly shorter.
+      const body=4.7+(time-4.7)*(32.5-4.7)/(23-4.7);
+      tabletop(body);
+      ctx.fillStyle='rgba(17,16,15,'+(1-smooth((time-4.7)/.47))+')';ctx.fillRect(0,0,W,H);
+    }else if(time<41){
+      reveal(time-23);
     }else{
-      ctx.save();ctx.globalAlpha=smooth((time-41.2)/.6);
+      const f=smooth((time-41)/.7);
+      if(f<1){reveal(18);ctx.fillStyle='rgba(17,16,15,'+f+')';ctx.fillRect(0,0,W,H);}
+      ctx.save();ctx.globalAlpha=f;
       const size=Math.min(W*.073,H*.078);
       title(t[15],.36,size);title(t[16],.44,size);title(t[17],.52,size);
       title('memori.',.66,Math.min(W*.095,H*.10),'#dfc6a2');ctx.restore();
@@ -230,7 +250,7 @@
     if(dialog.open)return;
     const id=++run;t=words[document.documentElement.lang]||words.en;ready=false;muted=false;elapsed=0;
     $('showcase-title').textContent=t[0];$('showcase-status').textContent=t[1];$('showcase-close').setAttribute('aria-label',t[9]);
-    $('showcase-disclosure').textContent=t[10];overlay.hidden=false;controls.hidden=true;playBtn.hidden=true;book.hidden=true;
+    $('showcase-disclosure').textContent=t[10];$('showcase-progress').setAttribute('aria-label',({en:'Film progress',sq:'Ecuria e filmit',mk:'Тек на филмот',tr:'Film ilerlemesi'})[document.documentElement.lang]||'Film progress');overlay.hidden=false;controls.hidden=true;playBtn.hidden=true;book.hidden=true;
     dialog.showModal();resize();$('showcase-close').focus();audio.volume=.86;audio.preload='auto';
     prepareOpen(id);
   }

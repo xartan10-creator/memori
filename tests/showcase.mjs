@@ -8,12 +8,15 @@ await wait(300);
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
 try{
  for(const [width,height] of [[390,844],[1366,768]]){
-  const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'});
+  const page=await browser.newPage({viewport:{width,height},reducedMotion:'no-preference'});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{const AudioOrig=window.Audio;window.Audio=function(...a){const el=new AudioOrig(...a);window.showcaseAudio=el;return el};});
   await page.goto('http://127.0.0.1:8769/?lang=en');
   await page.locator('#watch-demo').click();
   await page.locator('#showcase-play').click();
+  const productionMosaic=await page.evaluate(()=>({ok:CINE.mosaic.ok,tiles:CINE.mosaic.unique,score:window.showcaseAudio.src}));
+  assert.equal(productionMosaic.ok,true);assert(productionMosaic.tiles>=8);
+  assert(productionMosaic.score.endsWith('showcase-score.mp3?v=2'));
   await page.locator('#showcase-controls').waitFor({state:'visible',timeout:15000});
   await page.waitForFunction(()=>Number(document.querySelector('#showcase-progress').value)>1);
   await page.locator('#showcase-pause').click();assert.equal(await page.locator('#showcase-pause').innerText(),'Continue');

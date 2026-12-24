@@ -10,7 +10,7 @@ guest credential migration or new paid service is needed.
 
 The hero/album/step images are fictional generated editorial imagery, not client
 memories. The homepage showcase opens an independent 45-second promotional film with fictional
-sample contributions, a soundtrack, and a clear illustrative-memories disclosure.
+sample contributions, an instrumental-only soundtrack, and a clear illustrative-memories disclosure. It calls the original album/cinema.js mosaic renderer for the exact production optical reveal.
 The original event album renderer and guest experience are unchanged. Guest and organizer routes remain protected by the
 existing backend. The public home may be indexed; the original app, management,
 invitation and album routes retain noindex headers. Search indexing itself
