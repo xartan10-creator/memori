@@ -15,17 +15,15 @@ try{
   await page.locator('#watch-demo').click();
   await page.locator('#showcase-play').click();
   await page.locator('#showcase-controls').waitFor({state:'visible',timeout:15000});
-  await page.waitForFunction(()=>window.showcaseAudio.currentTime>0);
-  for(const time of [8.8,13.5,22.1,28,35.5,39,43]){
-   await page.evaluate(t=>{window.showcaseAudio.currentTime=t},time);
-   await page.waitForTimeout(350);
-   await page.screenshot({path:'/tmp/memori-showcase-'+width+'-'+time+'.png'});
-  }
+  await page.waitForFunction(()=>Number(document.querySelector('#showcase-progress').value)>1);
   await page.locator('#showcase-pause').click();assert.equal(await page.locator('#showcase-pause').innerText(),'Continue');
+  const paused=await page.locator('#showcase-progress').evaluate(e=>e.value);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#showcase-progress').evaluate(e=>e.value),paused);
   await page.locator('#showcase-pause').click();assert.equal(await page.locator('#showcase-pause').innerText(),'Pause');
+  await page.waitForFunction(p=>document.querySelector('#showcase-progress').value>p,paused);
   await page.locator('#showcase-sound').click();assert.equal(await page.locator('#showcase-sound').innerText(),'Unmute');
-  await page.evaluate(()=>{window.showcaseAudio.currentTime=45});
-  await page.locator('#showcase-book').waitFor({state:'visible'});
+  await page.locator('#showcase-book').waitFor({state:'visible',timeout:55000});
   await page.locator('#showcase-play').click();
   await page.locator('#showcase-controls').waitFor({state:'visible'});
   await page.locator('#showcase-close').click();assert.equal(await page.locator('#showcase').evaluate(e=>e.open),false);

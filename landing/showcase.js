@@ -179,11 +179,11 @@
   }
   function beginAudio(){
     const id=playback;
-    try{audio.currentTime=elapsed}catch{}
+    if(Math.abs(audio.currentTime-elapsed)>.5){try{audio.currentTime=elapsed}catch{}}
     audio.muted=muted;
     audio.play().then(()=>{
       if(id!==playback)return;
-      if(playing&&dialog.open){soundClock=true;try{audio.currentTime=elapsed}catch{}}
+      if(playing&&dialog.open){soundClock=true;if(Math.abs(audio.currentTime-elapsed)>1){try{audio.currentTime=elapsed}catch{}}}
       else audio.pause();
     }).catch(()=>{
       if(id!==playback)return;
@@ -206,8 +206,8 @@
   function tick(now){
     if(!playing||!dialog.open)return;
     if(now-lastFrame>=29){
-      lastFrame=now;elapsed=Math.min(45,soundClock?audio.currentTime:(now-startTime)/1000);
-      if((soundClock&&audio.ended)||elapsed>=44.98){draw(45);finish();return}
+      lastFrame=now;elapsed=Math.min(45,Math.max(elapsed,(now-startTime)/1000));
+      if(elapsed>=44.98){draw(45);finish();return}
       draw(elapsed);$('showcase-progress').value=elapsed;
     }
     raf=requestAnimationFrame(tick);
@@ -231,7 +231,7 @@
     const id=++run;t=words[document.documentElement.lang]||words.en;ready=false;muted=false;elapsed=0;
     $('showcase-title').textContent=t[0];$('showcase-status').textContent=t[1];$('showcase-close').setAttribute('aria-label',t[9]);
     $('showcase-disclosure').textContent=t[10];overlay.hidden=false;controls.hidden=true;playBtn.hidden=true;book.hidden=true;
-    dialog.showModal();resize();$('showcase-close').focus();audio.volume=.86;
+    dialog.showModal();resize();$('showcase-close').focus();audio.volume=.86;audio.preload='auto';
     prepareOpen(id);
   }
   function cleanup(){++run;setPlaying(false);elapsed=0;try{audio.currentTime=0}catch{}poster.focus()}
